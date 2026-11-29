@@ -35,6 +35,7 @@ rules:                           # lines stated to every session after the promp
   - "..."
 preflight:
   host_check: true               # a busy host (load above the cores, tasks stalled for memory) holds a session back
+  memory_stall_pct: 5            # the memory stall that counts as busy: % of the last minute (0 holds on any stall)
   wrappers:                      # a program that wraps a job that is queued or running (a job queue)
     - program: jobq              # file name, run directly or as the script a shell runs
       ignore_args: [--status]    # first arguments that print and exit and queue nothing
@@ -72,7 +73,7 @@ The workflow file is executable configuration: a `command` here, like a `run` ac
 
 A wrapper rule exists because a session's job can outlive the session: a gate whose first steps are `tsc` and `eslint` has no name a `leftover` pattern could match, but the queue's wrapper around it stays alive until it ends. The rule checks the program being run, not the text of the command line, so `grep jobq notes.md` is not a wrapper, and a shell running the program's script is looked through (`bash /path/jobq gate.sh`). Nothing about any particular queue is built in: the program is named only in the workflow that uses it. A rule for a program that is not run directly or by `bash`, `sh`, `zsh` or `dash` (an interpreter such as `python3 taskq`) cannot see it; use a `leftover` pattern there.
 
-Leftover detection reads `/proc`, so it sees nothing off Linux; the busy-host check reads the load from the OS and the memory stall from Linux's pressure file when the kernel has one, and a host it cannot read is not busy. Neither can stop the loop.
+Leftover detection reads `/proc`, so it sees nothing off Linux; the busy-host check reads the load from the OS and the memory stall from Linux's pressure file when the kernel has one, and a host it cannot read is not busy. The memory stall is the kernel's `some avg60`, and it holds a session only above `preflight.memory_stall_pct` (default 5, % of the last minute): with swap full the kernel stalls tasks by fractions of a percent all the time, and in the journals measured here every memory wait began at 0.01-1.41%, so a limit of 0 held the loop on noise. `memory_stall_pct: 0` restores that. Neither can stop the loop.
 
 `limits.probe: cam` makes a Claude usage-limit wait end the first minute `cam status --json` shows the live account usable, instead of sleeping to the agent's reset time. It applies to Claude sessions only and, with it, a weekly limit is waited out instead of halting the loop.
 

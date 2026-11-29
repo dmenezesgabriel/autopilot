@@ -27,6 +27,7 @@ rules: []
 
 preflight:
   host_check: true                 # a busy host holds a new session back
+  memory_stall_pct: 5              # ... while tasks stall for memory more than this % of the last minute (0: any stall)
   wrappers: []                     # programs that wrap a queued or running job, which a new session waits for
   #  - program: my-job-queue       # its file name, run directly or as a script by a shell
   #    ignore_args: [--status]     # first arguments that print and exit

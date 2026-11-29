@@ -36,6 +36,8 @@ export type Workflow = {
   leftover: { rules: LeftoverRule[]; wrappers: WrapperRule[] };
   /** Whether a busy host (load above the cores, tasks stalled for memory) holds a new session back. */
   hostCheck: boolean;
+  /** A new session waits while tasks stalled for memory more than this share (%) of the last minute; 0 waits on any stall. */
+  memoryStallPct: number;
   limitProbe: LimitProbeKind;
   /** The choices a limit rotates through, in priority order; null sleeps or halts as it always did. */
   fallback: FallbackChain | null;
@@ -77,7 +79,7 @@ export function parseWorkflow(source: string, name: string): Workflow {
   onlyKeys(raw, TOP_KEYS, name);
   const schemaVersion = checkedSchemaVersion(raw, name);
   const plan = section(raw, "plan", ["follow_up"], name);
-  const preflight = section(raw, "preflight", ["leftover", "wrappers", "host_check"], name);
+  const preflight = section(raw, "preflight", ["leftover", "wrappers", "host_check", "memory_stall_pct"], name);
   const limits = section(raw, "limits", ["probe", "fallback"], name);
   const harnesses = harnessTable(raw, name);
   return {
@@ -91,6 +93,7 @@ export function parseWorkflow(source: string, name: string): Workflow {
     rules: lines(raw, "rules", name),
     leftover: { rules: leftoverRules(preflight, name), wrappers: wrapperRules(preflight, name) },
     hostCheck: bool(preflight, "host_check", `${name}.preflight`, true),
+    memoryStallPct: stallLimit(preflight, `${name}.preflight`),
     limitProbe: oneOf(limits, "probe", `${name}.limits`, ["cam", "none"], "none"),
     fallback: parseFallback(limits, harnesses, name),
     wake: wakeEvents(raw, name),
@@ -160,6 +163,14 @@ function requiredCommand(obj: Obj, where: string): string | string[] {
   if (typeof command === "string" && command !== "") return command;
   if (Array.isArray(command) && command.length > 0 && command.every((word) => typeof word === "string")) return command as string[];
   return fail(`${where}.command`, "a shell text or a non-empty argument list", command);
+}
+
+const DEFAULT_MEMORY_STALL_PCT = 5;
+
+/** `preflight.memory_stall_pct`: a share of the last minute, 0 to 100. */
+function stallLimit(preflight: Obj, where: string): number {
+  const pct = number(preflight, "memory_stall_pct", where, DEFAULT_MEMORY_STALL_PCT);
+  return pct >= 0 && pct <= 100 ? pct : fail(`${where}.memory_stall_pct`, "a number from 0 to 100", pct);
 }
 
 function positiveSeconds(obj: Obj, where: string): number {

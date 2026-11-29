@@ -23,25 +23,28 @@ export type LeftoverPolicy = { rules: LeftoverRule[]; wrappers: WrapperRule[] };
  */
 type Blocker = { kind: string; reason: string };
 
-/** Wait while load exceeds the cores or tasks already stall for memory. */
-function hostBusyBlocker(readings: HostReadings): Blocker | null {
+/**
+ * Wait while load exceeds the cores or tasks stall for memory more than the limit allows. The stall is the
+ * kernel's `some avg60`, and any stall at all would hold the loop on the noise a full swap makes.
+ */
+function hostBusyBlocker(readings: HostReadings, memoryStallPct: number): Blocker | null {
   if (readings.load1 > readings.cores) {
     return {
       kind: "host_load",
       reason: `1-minute load ${readings.load1} exceeds ${readings.cores} cores`,
     };
   }
-  if (readings.memoryStallAvg60 > 0) {
+  if (readings.memoryStallAvg60 > memoryStallPct) {
     return {
       kind: "host_memory",
-      reason: `tasks stalled for memory ${readings.memoryStallAvg60}% of the last minute`,
+      reason: `tasks stalled for memory ${readings.memoryStallAvg60}% of the last minute (limit ${memoryStallPct}%)`,
     };
   }
   return null;
 }
 
-export function hostBusyReason(readings: HostReadings): string | null {
-  return hostBusyBlocker(readings)?.reason ?? null;
+export function hostBusyReason(readings: HostReadings, memoryStallPct: number): string | null {
+  return hostBusyBlocker(readings, memoryStallPct)?.reason ?? null;
 }
 
 /**
@@ -114,6 +117,8 @@ export type PreflightDeps = {
   nextRow(): Promise<string | null>;
   /** Whether a busy host holds a new session back. */
   checkHost: boolean;
+  /** A memory stall above this share (%) of the last minute holds a session back; 0 holds on any. */
+  memoryStallPct: number;
   readHost(): Promise<HostReadings>;
   readProcs(): Promise<ProcEntry[]>;
   stopRequested(): Promise<boolean>;
@@ -187,7 +192,7 @@ function describeProcess(entry: ProcEntry, policy: LeftoverPolicy): string {
 }
 
 async function blockingReason(deps: PreflightDeps): Promise<Blocker | null> {
-  const busy = deps.checkHost ? hostBusyBlocker(await deps.readHost()) : null;
+  const busy = deps.checkHost ? hostBusyBlocker(await deps.readHost(), deps.memoryStallPct) : null;
   if (busy) return busy;
   const left = leftoversIn(await deps.readProcs(), deps.repoRoot, deps.leftover);
   if (left.length === 0) return null;

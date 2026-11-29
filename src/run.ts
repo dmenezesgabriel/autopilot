@@ -124,6 +124,7 @@ function preflightDeps(context: LoopContext): PreflightDeps {
     leftover: context.workflow.leftover,
     nextRow: () => readNextRow(context.workflow.backlog, context.repoRoot, backlogPorts),
     checkHost: context.workflow.hostCheck,
+    memoryStallPct: context.workflow.memoryStallPct,
     readHost: readHostReadings,
     readProcs: readProcEntries,
     stopRequested: () => context.runDir.stopRequested(),

@@ -28,20 +28,32 @@ const BACKLOG_WITH_NEXT =
   "| Milestone | Status |\n| `T-85` | big text | open ← next | [PRD](prd/x.md) | — |\n";
 
 describe("hostBusyReason", () => {
-  it("passes a host whose load fits the cores and whose memory is not stalling", () => {
-    assert.equal(hostBusyReason(CALM), null);
-    assert.equal(hostBusyReason({ ...CALM, load1: 8 }), null);
+  const LIMIT = 5;
+
+  it("passes a host whose load fits the cores and whose memory stall is within the limit", () => {
+    assert.equal(hostBusyReason(CALM, LIMIT), null);
+    assert.equal(hostBusyReason({ ...CALM, load1: 8 }, LIMIT), null);
   });
 
-  it("blocks on load above the core count and on any memory stall", () => {
-    assertContains(
-      hostBusyReason({ ...CALM, load1: 18.7 }),
-      "18.7 exceeds 8 cores",
-    );
-    assertContains(
-      hostBusyReason({ ...CALM, memoryStallAvg60: 1.5 }),
-      "memory",
-    );
+  it("blocks on load above the core count", () => {
+    assertContains(hostBusyReason({ ...CALM, load1: 18.7 }, LIMIT), "18.7 exceeds 8 cores");
+  });
+
+  it("lets a stall at or under the limit through, the noise a full swap makes", () => {
+    assert.equal(hostBusyReason({ ...CALM, memoryStallAvg60: 0.03 }, LIMIT), null);
+    assert.equal(hostBusyReason({ ...CALM, memoryStallAvg60: 5 }, LIMIT), null);
+  });
+
+  it("blocks a stall above the limit, naming the reading and the limit", () => {
+    const reason = hostBusyReason({ ...CALM, memoryStallAvg60: 5.1 }, LIMIT);
+
+    assertContains(reason, "memory 5.1%");
+    assertContains(reason, "limit 5%");
+  });
+
+  it("holds on any stall when the limit is 0, as the check did before it was a setting", () => {
+    assert.equal(hostBusyReason({ ...CALM, memoryStallAvg60: 0 }, 0), null);
+    assertContains(hostBusyReason({ ...CALM, memoryStallAvg60: 0.01 }, 0), "memory 0.01%");
   });
 });
 
@@ -168,6 +180,7 @@ class FakeHost {
   reads = 0;
   leftover: LeftoverPolicy = EMULATOR_POLICY;
   checkHost = true;
+  memoryStallPct = 5;
   stop = false;
   readonly events: LoopEvent[] = [];
 
@@ -181,6 +194,7 @@ class FakeHost {
         return nextBacklogRow(this.backlog, MARKER);
       },
       checkHost: this.checkHost,
+      memoryStallPct: this.memoryStallPct,
       readHost: async () => this.readings,
       readProcs: async () => this.procs,
       stopRequested: async () => this.stop,
@@ -272,6 +286,20 @@ describe("waitUntilReady", () => {
     await waitUntilReady(host.deps(clock));
 
     assertContains(String(host.events[0]?.["reason"]), "jobq cancel app-99873");
+  });
+
+  it("starts a session at once on a memory stall within the limit, and waits on one above it", async () => {
+    const calm = new FakeHost();
+    calm.readings = { ...CALM, memoryStallAvg60: 0.4 };
+    assert.deepEqual(await waitUntilReady(calm.deps(new FakeClock())), { kind: "ready", row: "T-85" });
+    assert.deepEqual(calm.events, []);
+
+    const stalled = new FakeHost();
+    stalled.readings = { ...CALM, memoryStallAvg60: 9 };
+    await waitUntilReady(stalled.deps(new FakeClock((now) => {
+      if (now >= 60_000) stalled.readings = CALM;
+    })));
+    assertContains(String(stalled.events[0]?.["reason"]), "memory 9%");
   });
 
   it("ignores a busy host when the repository turns the check off", async () => {

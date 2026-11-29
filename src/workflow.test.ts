@@ -141,7 +141,7 @@ describe("parseWorkflow wrapper rules", () => {
   it("refuses a rule with no program, or an unknown key, naming the path", () => {
     assert.throws(() => parse("preflight: { wrappers: [{ ignore_args: [-h] }] }"), /wrappers\[0\]\.program: expected a non-empty string/);
     assert.throws(() => parse("preflight: { wrappers: [{ program: q, ignore: [] }] }"), /wrappers\[0\]: unknown key "ignore"/);
-    assert.throws(() => parse("preflight: { wrapper: true }"), /preflight: unknown key "wrapper"; expected one of leftover, wrappers, host_check/);
+    assert.throws(() => parse("preflight: { wrapper: true }"), /preflight: unknown key "wrapper"; expected one of leftover, wrappers, host_check, memory_stall_pct/);
   });
 });
 
@@ -182,6 +182,15 @@ describe("parseWorkflow backlog sources", () => {
     assert.equal(parse("").hostCheck, true);
     assert.equal(parse("preflight: { host_check: false }").hostCheck, false);
     assert.throws(() => parse("preflight: { host_check: 'no' }"), /preflight\.host_check: expected true or false, got "no"/);
+  });
+
+  it("lets a memory stall of 5% of the last minute through by default, and takes the limit from the repository", () => {
+    assert.equal(parse("").memoryStallPct, 5);
+    assert.equal(parse("preflight: { memory_stall_pct: 0 }").memoryStallPct, 0);
+    assert.equal(parse("preflight: { memory_stall_pct: 12.5 }").memoryStallPct, 12.5);
+    assert.throws(() => parse("preflight: { memory_stall_pct: -1 }"), /preflight\.memory_stall_pct: expected a number from 0 to 100, got -1/);
+    assert.throws(() => parse("preflight: { memory_stall_pct: 101 }"), /preflight\.memory_stall_pct: expected a number from 0 to 100, got 101/);
+    assert.throws(() => parse("preflight: { memory_stall_pct: high }"), /preflight\.memory_stall_pct: expected a number, got "high"/);
   });
 });
 
