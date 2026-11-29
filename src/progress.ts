@@ -26,6 +26,8 @@ export class ProgressTracker {
       return { keepGoing: false, reason: `halted: ${outcome.reason}` };
     }
     if (outcome.kind === "crashed") return this.afterCrash();
+    // The chain's yield is the loop waiting for a limit to lift, not a row that stopped producing commits.
+    if (outcome.kind === "yielded" && outcome.viaChain === true) return { keepGoing: true };
     return this.afterStall(outcome.reason);
   }
 

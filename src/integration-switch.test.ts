@@ -58,3 +58,23 @@ describe("a usage limit with a fallback chain of one harness", () => {
     assert.equal(typesOf(result).filter((type) => type === "session_started").length, 1);
   });
 });
+
+describe("a loop whose every model is limited, run overnight", () => {
+  it("waits for the first mark to expire through any number of limited sessions and then ships the row, never ending on no progress", async () => {
+    const limited = { plan: "Ship R-1.", models: { current: "sonnet", offered: ["sonnet"] }, rateLimit: { resetsInSeconds: 3 } };
+    const result = await runLoop({
+      workflow: CHAIN.replace("min_wait_minutes: 10", "min_wait_minutes: 0"),
+      sessions: [limited, limited, limited, { plan: "Ship R-1.", models: limited.models, work: shipRow("R-1", null, "ship R-1") }],
+      files: ROWS,
+      timeoutMs: 90_000,
+    });
+
+    const yields = result.events.filter((event) => event["type"] === "iteration_yielded");
+    assert.equal(yields.length, 3);
+    assert.ok(yields.every((event) => event["viaChain"] === true));
+    assert.equal(typesOf(result).includes("loop_halted"), false);
+    assert.equal(typesOf(result).filter((type) => type === "session_started").length, 4);
+    assert.deepEqual(result.commits, ["ship R-1"]);
+    assert.equal(result.exitCode, 0);
+  });
+});

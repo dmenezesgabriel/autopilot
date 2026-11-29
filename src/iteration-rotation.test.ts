@@ -33,6 +33,7 @@ describe("runIteration fallback rotation", () => {
     assert.equal(consulted, 1);
     assert.equal(outcome.kind, "yielded");
     assert.ok(outcome.kind === "yielded" && outcome.reason.includes("swe-2-flash-high"));
+    assert.ok(outcome.kind === "yielded" && outcome.viaChain === true);
     assert.ok(events.some((e) => e.type === "rate_limited" && e["wakeAt"] === "2026-11-27T13:21:00.000Z"));
     assert.deepEqual(clock.sleeps, []);
     assert.equal(agent.promptTexts().length, 1);
@@ -211,5 +212,16 @@ describe("runIteration when the agent's channel is dead during a switch", () => 
 
     assert.deepEqual(await runIteration(deps), { kind: "crashed" });
     assert.equal(consulted, 0);
+  });
+});
+
+describe("runIteration yield from a workflow handler", () => {
+  it("is not marked as the chain's, so the no-progress breaker still counts it", async () => {
+    const { deps } = build(rejectedAt(80 * MINUTE));
+    deps.yieldOnLimit = () => "limited until later";
+
+    const outcome = await runIteration(deps);
+
+    assert.deepEqual(outcome, { kind: "yielded", reason: "limited until later" });
   });
 });

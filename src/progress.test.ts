@@ -55,3 +55,44 @@ describe("ProgressTracker", () => {
     assertPartial(verdicts.at(-1), { keepGoing: false });
   });
 });
+
+describe("ProgressTracker and the fallback chain's yields", () => {
+  const CHAIN_YIELD = { kind: "yielded", reason: "limited until later", viaChain: true } as const;
+  const HANDLER_YIELD = { kind: "yielded", reason: "limited until later" } as const;
+
+  it("never ends the run however many limit yields in a row, because the loop waits for a mark to expire between them", () => {
+    const tracker = new ProgressTracker();
+
+    for (let yields = 0; yields < 50; yields += 1) {
+      assert.deepEqual(tracker.record(CHAIN_YIELD), { keepGoing: true });
+    }
+  });
+
+  it("is neutral: a chain yield neither forgives a stall nor counts as one", () => {
+    const tracker = new ProgressTracker();
+
+    tracker.record(STALLED);
+    tracker.record(CHAIN_YIELD);
+
+    assertPartial(tracker.record(STALLED), { keepGoing: false });
+  });
+
+  it("still ends the run on repeated handler yields, which move to another agent without waiting", () => {
+    const tracker = new ProgressTracker();
+
+    tracker.record(HANDLER_YIELD);
+
+    assertPartial(tracker.record(HANDLER_YIELD), { keepGoing: false });
+  });
+
+  it("still ends the run on a stuck row, however many limit yields came between", () => {
+    const tracker = new ProgressTracker();
+
+    for (let round = 0; round < MAX_STALLED_ITERATIONS - 1; round += 1) {
+      tracker.record(STALLED);
+      tracker.record(CHAIN_YIELD);
+    }
+
+    assertPartial(tracker.record(STALLED), { keepGoing: false });
+  });
+});

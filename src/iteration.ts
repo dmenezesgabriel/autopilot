@@ -98,7 +98,17 @@ export type IterationOutcome =
   | { kind: "stalled"; reason: string }
   | { kind: "halted"; reason: string }
   /** A workflow ended the iteration on purpose (to run the next session on another agent); the work stays in the tree. */
-  | { kind: "yielded"; reason: string }
+  | {
+      kind: "yielded";
+      reason: string;
+      /**
+       * Set when the fallback chain ended the iteration. The next iteration boundary then waits until a chain
+       * element's mark expires, and every mark outlasts `min_wait_minutes`, so repeating this cannot spin and
+       * is not a lack of progress. A workflow handler's yield moves to another agent without waiting, so it
+       * carries no such promise.
+       */
+      viaChain?: true;
+    }
   | { kind: "crashed" };
 
 const CONTINUE: PromptBlock[] = [{ type: "text", text: "continue" }];
@@ -170,7 +180,7 @@ async function consultChain(deps: IterationDeps, limit: RateLimitVerdict): Promi
     const response = await deps.rotateOnLimit(limit, new Date(deps.clock.now()));
     if (response === null) return null;
     await deps.emit({ type: "rate_limited", wakeAt: response.wakeAt });
-    if (response.kind === "yield") return { outcome: { kind: "yielded", reason: response.reason } };
+    if (response.kind === "yield") return { outcome: { kind: "yielded", reason: response.reason, viaChain: true } };
     await deps.emit({ type: "model_switched", from: response.from, to: response.to, why: "limit" });
     return { prompt: CONTINUE };
   } catch (error) {
