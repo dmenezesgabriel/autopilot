@@ -2,6 +2,7 @@ import { access, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { relative, resolve } from "node:path";
 import { runDirFor, runDirOf, splitRepo } from "./ctl.ts";
+import { describeChoice } from "./agent-choice.ts";
 import { describeNextSession } from "./next-session.ts";
 import { EVENTS, EVENT_NAMES } from "./event-registry.ts";
 import { requiredValue } from "./flags.ts";
@@ -54,6 +55,7 @@ function describeWorkflow(workflow: Workflow): string[] {
     `  prompt ${workflow.prompt}; run dir ${workflow.runDir}; backlog ${describeBacklog(workflow)}`,
     `  harness ${workflow.harness ?? "claude (default)"}${harnessSummary(workflow)}; plan follow-up ${workflow.planFollowUp ?? "none"}; ${workflow.rules.length} rule lines`,
     `  preflight: ${workflow.leftover.rules.length} leftover rules, ${workflow.leftover.wrappers.length} wrapper rules; limit probe ${workflow.limitProbe}`,
+    `  fallback: ${describeFallback(workflow)}`,
     `  handlers: ${handlers}`,
     `  wake: ${workflow.wake.join(", ")}`,
   ];
@@ -188,4 +190,11 @@ function describeBacklog(workflow: Workflow): string {
   const { backlog } = workflow;
   if (backlog.source === "command") return `from a command (${typeof backlog.command === "string" ? backlog.command : backlog.command.join(" ")}), ${backlog.timeoutMs / 1000}s limit`;
   return `${backlog.file} (marker ${JSON.stringify(backlog.marker)})`;
+}
+
+function describeFallback(workflow: Workflow): string {
+  const fb = workflow.fallback;
+  if (fb === null) return "none";
+  const chain = fb.chain.map((choice) => describeChoice(choice)).join(" → ");
+  return `${chain} (rotates on waits over ${fb.minWaitMs / 60_000}m; resets it cannot read re-probe after ${fb.retryAfterMs / 60_000}m)`;
 }

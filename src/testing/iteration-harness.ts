@@ -45,6 +45,8 @@ export function build(turnsFor: (parts: Parts) => Array<() => StopReason>) {
     limitProbe: null,
     probeShellExits: null,
     yieldOnLimit: () => null,
+    rotateOnLimit: async () => null,
+    probePreferred: async () => null,
   };
   return { deps, agent, ...parts, askReply };
 }

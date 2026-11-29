@@ -1,5 +1,7 @@
-# Two harnesses with their own models. When the first is limited, the next session runs on the second
-# instead of the loop waiting out the limit. A flag overrides one field at a time:
+# Two harnesses in a fallback chain. A session limited past min_wait_minutes yields the iteration and
+# the next session runs the next chain element instead of sleeping out the limit; once a mark expires
+# the preferred harness is probed again, so claude comes back on its own when its limit lifts.
+# A flag overrides one field at a time:
 #   autopilot run --model haiku            # model only; harness and effort stay as below
 #   autopilot use devin                    # next session on devin, with devin's settings below
 #   autopilot use --reset                  # the workflow decides again
@@ -11,11 +13,10 @@ harnesses:
   devin: { model: swe-2-high, command: devin }
 
 limits:
-  probe: cam        # a limit wait ends the first minute the live Claude account is usable again
-
-on:
-  rate_limited:
-    - name: fail-over-to-devin
-      do:
-        - use: { harness: devin }
-        - yield: "claude is limited until {{wakeAt}}; the next session runs on devin"
+  probe: cam                # a Claude limit wait ends the first minute the live account is usable again
+  fallback:
+    min_wait_minutes: 10    # a shorter wait is slept off inside the session, keeping its context
+    retry_after_minutes: 30 # a limit that names no reset time is tried again this much later
+    chain:
+      - { harness: claude } # model and effort come from harnesses.claude above
+      - { harness: devin }

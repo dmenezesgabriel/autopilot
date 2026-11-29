@@ -9,6 +9,7 @@ import {
   type TurnEnd,
 } from "./decide.ts";
 import type { PromptBlock } from "./acp-agent.ts";
+import type { AgentChoice } from "./agent-choice.ts";
 import { ChannelClosedError, RpcError } from "./json-rpc.ts";
 import type { LimitProbe } from "./limit-probe.ts";
 import type { LoopEvent } from "./mailbox.ts";
@@ -52,7 +53,29 @@ export interface IterationDeps {
   probeShellExits: (() => Promise<void>) | null;
   /** The reason a workflow gives for ending the iteration instead of waiting out a limit, or null to wait. */
   yieldOnLimit(wakeAt: string): string | null;
+  /**
+   * When the limit qualifies for the fallback chain, marks the session's choice limited and answers with
+   * what happened: the session now runs on another element of its harness, or the iteration yields with
+   * the reason the journal carries. Null leaves the decision alone (the wait is slept off in-session, or
+   * the iteration halts as it always did).
+   */
+  rotateOnLimit(limit: RateLimitVerdict, now: Date): Promise<LimitResponse | null>;
+  /**
+   * Before each turn: moves the session back up its chain when a better element's mark has expired, and
+   * says so; null when it stays. The turn itself is the probe, so a rejected one costs a single request.
+   */
+  probePreferred(now: Date): Promise<ModelSwitch | null>;
 }
+
+/** A session that now runs on another choice of the same harness, context kept. */
+export type ModelSwitch = { from: AgentChoice; to: AgentChoice };
+
+/** What the fallback chain did about a usage limit that qualified for it. */
+export type LimitResponse =
+  /** The session runs on another chain element in place: carry on with `continue`, no sleep, no new session. */
+  | ({ kind: "switched"; wakeAt: string } & ModelSwitch)
+  /** End the iteration; the next session starts on the chain's next element. */
+  | { kind: "yield"; wakeAt: string; reason: string };
 
 export type IterationTiming = {
   /** Silence, in every frame, after which the orchestrator is told. */
@@ -101,8 +124,11 @@ export async function runIteration(
   let replyRounds = 0;
   let errorRetries = 0;
   for (;;) {
+    const gone = await probeUp(deps);
+    if (gone !== null) return gone;
     const end = await runTurn(deps, prompt);
     const head = await git.head();
+    const limit = limitOf(deps, end);
     const decision = decide(end, {
       mode: ledger.mode,
       working: ledger.isWorking(),
@@ -111,7 +137,7 @@ export async function runIteration(
       clean: await git.isClean(),
       replyRounds,
       errorRetries,
-      limit: limitOf(deps, end),
+      limit,
       planDeclined: ledger.planDeclined,
       canProbe: deps.limitProbe !== null,
     });
@@ -120,15 +146,55 @@ export async function runIteration(
       end: describeEnd(end),
       decision: decision.do,
     });
+    // A limit verdict decides every path it takes (wait, poll or halt), so the
+    // fallback consult goes here, once, ahead of whichever the decision is.
+    // A turn that crashed has no session left to move: `decide` already chose to crash.
+    const chained = limit === null || end.kind === "crashed" ? null : await consultChain(deps, limit);
     if (decision.do === "ask_reply") replyRounds += 1;
     errorRetries = decision.do === "retry" ? errorRetries + 1 : 0;
-    const next = await act(deps, decision, head);
+    const next = chained ?? (await act(deps, decision, head));
     if ("outcome" in next) return next.outcome;
     prompt = next.prompt;
   }
 }
 
 type Next = { prompt: PromptBlock[] } | { outcome: IterationOutcome };
+
+/**
+ * Asks the fallback chain about a limit. A switch in place carries on with `continue` on the new model,
+ * keeping the conversation; a yield ends the iteration for the next session. Null leaves the decision to
+ * the wait path.
+ */
+async function consultChain(deps: IterationDeps, limit: RateLimitVerdict): Promise<Next | null> {
+  try {
+    const response = await deps.rotateOnLimit(limit, new Date(deps.clock.now()));
+    if (response === null) return null;
+    await deps.emit({ type: "rate_limited", wakeAt: response.wakeAt });
+    if (response.kind === "yield") return { outcome: { kind: "yielded", reason: response.reason } };
+    await deps.emit({ type: "model_switched", from: response.from, to: response.to, why: "limit" });
+    return { prompt: CONTINUE };
+  } catch (error) {
+    return { outcome: crashedIfChannelClosed(error) };
+  }
+}
+
+/** Null when the session stays; `crashed` when the agent's channel died while it was being probed. */
+async function probeUp(deps: IterationDeps): Promise<IterationOutcome | null> {
+  try {
+    const back = await deps.probePreferred(new Date(deps.clock.now()));
+    if (back === null) return null;
+    await deps.emit({ type: "model_switched", from: back.from, to: back.to, why: "limit_lifted" });
+    return null;
+  } catch (error) {
+    return crashedIfChannelClosed(error);
+  }
+}
+
+/** A dead channel while switching ends the iteration the way one that dies in a turn does; anything else is a bug and is raised. */
+function crashedIfChannelClosed(error: unknown): IterationOutcome {
+  if (error instanceof ChannelClosedError) return { kind: "crashed" };
+  throw error;
+}
 
 /** The usage limit a turn hit: the ledger's rejected reading, or the limit its failure error names. */
 function limitOf(deps: IterationDeps, end: TurnEnd): RateLimitVerdict | null {

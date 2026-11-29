@@ -96,10 +96,16 @@ function applyLoopEvent(summary: JournalSummary, event: JournalEvent): void {
  * The agent, model and effort a `session_started` event carries. An event that does not carry an agent
  * is not read as any: the journal says nothing there, and a default would be a guess.
  */
-function ranOnOf(event: JournalEvent): AgentChoice | null {
+function ranOnOf(event: Record<string, unknown>): AgentChoice | null {
   const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
   const agent = text(event["agent"]);
   return agent === null ? null : { agent, model: text(event["model"]), effort: text(event["effort"]) };
+}
+
+/** The choice a `model_switched` event moved the session to; null when the event names none the journal can read. */
+function switchedTo(event: JournalEvent): AgentChoice | null {
+  const to = event["to"];
+  return typeof to === "object" && to !== null ? ranOnOf(to as Record<string, unknown>) : null;
 }
 
 function applyIterationEvent(
@@ -149,6 +155,10 @@ function trackSession(open: OpenIteration, event: JournalEvent): void {
     open.ranOn = ranOnOf(event);
   }
   if (event.type === "mode_changed") open.mode = String(event["mode"]);
+  if (event.type === "model_switched") {
+    open.ranOn = switchedTo(event) ?? open.ranOn;
+    open.rateLimitedUntil = null;
+  }
   if (event.type === "rate_limited")
     open.rateLimitedUntil = String(event["wakeAt"]);
   if (event.type === "turn_ended") open.rateLimitedUntil = null;

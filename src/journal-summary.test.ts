@@ -201,6 +201,46 @@ describe("what a session ran on, in the journal", () => {
     });
   });
 
+  it("follows a session that moved to another model in place, and stops calling it rate limited", () => {
+    const flash = { agent: "devin", model: "swe-2-flash-high", effort: null };
+    const events = [
+      at("loop_started", devin),
+      at("iteration_started", { row: "Items", head: "aaa" }),
+      at("session_started", { sessionId: "s1", agent: "devin", model: "swe-2-high", effort: null }),
+      at("rate_limited", { wakeAt: "22:01" }),
+      at("model_switched", { from: { agent: "devin", model: "swe-2-high", effort: null }, to: flash, why: "limit" }),
+    ];
+
+    const open = summarizeJournal(events).open;
+
+    assert.deepEqual(open?.ranOn, flash);
+    assert.equal(open?.rateLimitedUntil, null);
+  });
+
+  it("shows the preferred model again after a switch back up", () => {
+    const high = { agent: "devin", model: "swe-2-high", effort: null };
+    const flash = { agent: "devin", model: "swe-2-flash-high", effort: null };
+    const events = [
+      at("loop_started", devin),
+      at("iteration_started", { row: "Items", head: "aaa" }),
+      at("session_started", { sessionId: "s1", agent: "devin", model: "swe-2-flash-high", effort: null }),
+      at("model_switched", { from: flash, to: high, why: "limit_lifted" }),
+    ];
+
+    assert.deepEqual(summarizeJournal(events).open?.ranOn, high);
+  });
+
+  it("keeps what it knew when a switch event names no usable choice", () => {
+    const events = [
+      at("loop_started", devin),
+      at("iteration_started", { row: "Items", head: "aaa" }),
+      at("session_started", { sessionId: "s1", agent: "devin", model: "swe-2-high", effort: null }),
+      at("model_switched", { from: null, to: "swe-2-flash-high", why: "limit" }),
+    ];
+
+    assert.equal(summarizeJournal(events).open?.ranOn?.model, "swe-2-high");
+  });
+
   it("leaves what a session ran on unknown for a journal written before the choice was recorded", () => {
     assert.equal(summarizeJournal(STARTED).open?.ranOn, null);
   });

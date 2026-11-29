@@ -44,6 +44,12 @@ preflight:
     - { match: '\bchrome\b', also_match: '--headless' }   # both must match
 limits:
   probe: cam                     # none | cam, see below
+  fallback:                      # the choices a long limit rotates through, in priority order
+    min_wait_minutes: 10         # a shorter wait is slept off inside the session instead (default 10)
+    retry_after_minutes: 30      # a limit that names no reset time is tried again after this (default 30)
+    chain:                       # at least two, no repeats
+      - { harness: claude }      # model and effort left out come from harnesses.<harness>
+      - { harness: devin, model: swe-2-high }
 wake: [needs_answer, needs_reply, loop_halted]   # what `watch` wakes an orchestrator for
 on: { ... }                      # handlers, below
 ```
@@ -70,7 +76,22 @@ Leftover detection reads `/proc`, so it sees nothing off Linux; the busy-host ch
 
 `limits.probe: cam` makes a Claude usage-limit wait end the first minute `cam status --json` shows the live account usable, instead of sleeping to the agent's reset time. It applies to Claude sessions only and, with it, a weekly limit is waited out instead of halting the loop.
 
-`wake` defaults to the decisions (`needs_answer`, `needs_reply`) and the events that need a person (`loop_halted`, `iteration_stalled`, `iteration_halted`, `iteration_crashed`, `possibly_hung`, `hung_cancelled`, `needs_answer_overdue`, `exit_plan_*_missing`, `background_watch_error`, `backlog_exhausted`) and the alerts that only a person's edit can cure (`agent_choice_invalid`, `workflow_invalid`, `workflow_error`). It leaves out reports such as `iteration_done` and the alerts the loop already handled itself (`answer_defaulted`, `permission_requested`, `rate_limited`). `autopilot events` lists every event with its kind; each alert declares in the registry whether it wakes.
+`limits.fallback` is the ordered list of choices the loop moves through when a session's usage-limit wait is not worth sleeping out. When a session hits a limit whose wait outruns `min_wait_minutes` — whatever kind the limit is, including the monthly cap that would otherwise halt the loop — its choice is marked limited until its reported reset time (`retry_after_minutes` from then when none is reported). Then one of two things happens:
+
+- **Another chain element of the same harness is free:** the running session moves to it in place. Autopilot selects that model (and effort) through the agent's own config option, journals `rate_limited` and then `model_switched` (`why: limit`), and sends `continue`. The conversation and every background command carry on, and nothing sleeps. This is the case for a devin free model followed by a devin priced one.
+- **Only another harness is free, or none is:** the iteration ends (`iteration_yielded`), and the next session runs the first element whose mark has expired. When every element is marked, the loop sleeps until the soonest expiry and tries it.
+
+Both ways back to the preferred element are probes by trying it. Before every turn, a session running below the head of the chain checks whether a better element's mark has expired and goes back up (`model_switched`, `why: limit_lifted`); a still-limited element costs one rejected request and a re-mark. At every iteration boundary the same check picks the session's first element. The preferred element is therefore tried again as soon as its mark expires, never on a guess about when the provider will have capacity.
+
+If the agent refuses a switch (a model it does not offer, an error reply), the previous model is put back, `model_switch_failed` is journaled and wakes an orchestrator, the refused element is not tried again for `retry_after_minutes`, and the iteration yields as if no element were free. A previous model that cannot be put back raises an error instead of leaving the session in a state nobody knows.
+
+`rotation.json` in the run directory holds the marks; a file that cannot be read is journaled as `agent_choice_invalid` and nothing rotates, like a `choice.json` it cannot read. A rotation's yield counts toward the no-progress breaker like any `yield`, so two limited sessions in a row still end the run — the chain keeps a saturated limit from halting a healthy loop, it does not spin forever on one that is saturated everywhere.
+
+Boundary rules keep it predictable. A rotation or switch only happens when the session's own choice is a chain member: a `--model` flag or `autopilot use` naming something outside the chain behaves exactly as if there were no fallback, so an operator override is never silently moved away. A switch never crosses a harness, because one agent process cannot become another, and it skips a chain element that names no model, because there is nothing to select. An element that names no effort leaves the effort as the agent holds it for the new model. A short wait is slept off instead (`min_wait_minutes`): journals from loops driving Devin measured free-model waits from seconds to over an hour — in one, 30 of 37 within ten minutes; in another, on `swe-2-high`, 17 of 19 between ten and sixty.
+
+What the chain cannot know, it does not guess. Order it across real boundaries: two choices in one provider's shared rate-limit bucket gain nothing when it saturates (the Devin free models appeared to share one on the account measured here), while a free→priced or devin→claude chain adds capacity. A priced element draws on the plan's quota, and, where the account has on-demand credits or auto-reload on, on money after it; autopilot cannot read what a plan has left. With neither, the provider's quota error ("Your daily usage quota has been exhausted") is the stop, and the chain treats it as any limit. Switching models also changes the agent's prompt cache: on Devin, the first request on a model read the whole context uncached and the next read it cached, and returning to the earlier model hit its cache again (measured at 40k tokens of context). `autopilot status` and `autopilot validate` show the chain and what it picks for the next session; `examples/failover.yaml` and `examples/devin-chain.yaml` are the whole thing.
+
+`wake` defaults to the decisions (`needs_answer`, `needs_reply`) and the events that need a person (`loop_halted`, `iteration_stalled`, `iteration_halted`, `iteration_crashed`, `possibly_hung`, `hung_cancelled`, `needs_answer_overdue`, `exit_plan_*_missing`, `background_watch_error`, `backlog_exhausted`) and the alerts that only a person's edit can cure (`agent_choice_invalid`, `model_switch_failed`, `workflow_invalid`, `workflow_error`). It leaves out reports such as `iteration_done` and the alerts the loop already handled itself (`answer_defaulted`, `permission_requested`, `rate_limited`). `autopilot events` lists every event with its kind; each alert declares in the registry whether it wakes.
 
 ## Harness, model, effort and command
 
@@ -179,6 +200,8 @@ on:
 ```
 
 A `yield` ends the iteration without a commit, so it counts toward the loop's no-progress breaker (two in a row halt the loop): do not yield when both agents are limited.
+
+For a fixed set of choices to rotate through — with probe-back to the preferred one and coverage of the halt-path limits a `rate_limited` handler never sees — `limits.fallback` above is the built-in form of this, and needs no handler.
 
 ## Trying a workflow on history first
 

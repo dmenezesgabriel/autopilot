@@ -14,7 +14,8 @@ import { captureFirstLine, runCommand } from "./command-runner.ts";
 import { requiredValue } from "./flags.ts";
 import { GitCli } from "./git-probe.ts";
 import { DEFAULT_TIMING, DirectoryMailboxFiles, Mailbox, nextAskNumber } from "./mailbox.ts";
-import { planFollowUpOf, type LoopContext } from "./loop-context.ts";
+import { planFollowUpOf, rotationStateOf, type LoopContext } from "./loop-context.ts";
+import { pickInChain } from "./rotation.ts";
 import {
   readHostReadings,
   readProcEntries,
@@ -162,6 +163,7 @@ async function runLoop(
       return 0;
     }
     current = await refreshChoice(choiceDeps(context), current);
+    current = await rotateIfLimited(context, current);
     await context.emit({ type: "iteration_started", row: ready.row, head: await context.git.head() });
     const outcome = await runSession(context, sessionChoice(context, current));
     await context.emit({ type: `iteration_${outcome.kind}`, ...outcome });
@@ -171,6 +173,31 @@ async function runLoop(
       return 1;
     }
   }
+}
+
+/**
+ * The choice the chain leaves for this iteration, worked out between iterations as `autopilot use` is:
+ * the first element whose mark expired — which is how the preferred model is probed back — or the
+ * soonest when all are marked, after a sleep until it may be tried. A session started early would only
+ * be rejected and re-marked, so the wait happens here, not inside one.
+ */
+async function rotateIfLimited(
+  context: LoopContext,
+  current: AgentChoice,
+): Promise<AgentChoice> {
+  const fb = context.workflow.fallback;
+  if (fb === null) return current;
+  const state = await rotationStateOf(context);
+  const pick = pickInChain(fb, current, state.limited, new Date());
+  if (pick.kind === "keep") return current;
+  if (pick.kind === "wait") {
+    await context.emit({ type: "rate_limited", wakeAt: pick.wakeAt });
+    await systemClock.sleep(
+      Math.max(0, new Date(pick.wakeAt).getTime() - Date.now()),
+    );
+  }
+  await context.emit({ type: "agent_choice_changed", from: current, to: pick.choice });
+  return pick.choice;
 }
 
 /** A previous loop died mid-iteration: say so in the journal, so the unfinished work is not forgotten. */

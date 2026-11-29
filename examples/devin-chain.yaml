@@ -1,0 +1,22 @@
+# One harness, two models. A devin session limited past min_wait_minutes moves to the next model in place:
+# the conversation and its background commands carry on, nothing sleeps and no new session starts. Before
+# each turn it tries the preferred model again once that model's mark has expired.
+#
+# The first model is free, the second is priced. A priced model draws on the plan's quota, and on money
+# after it when the account has on-demand credits or auto-reload on; autopilot cannot read what is left.
+# With neither, the provider's quota error stops the priced model and the chain treats it as any limit.
+# Two free models would gain nothing: they appeared to share one limit on the account this was measured on.
+#   autopilot validate     # shows the chain and what the next session runs on
+version: 1
+
+harness: devin
+harnesses:
+  devin: { model: swe-2-high, command: devin }
+
+limits:
+  fallback:
+    min_wait_minutes: 10     # a shorter wait is slept off inside the session, on the same model
+    retry_after_minutes: 30  # a limit that names no reset time, and a refused model, are tried again this much later
+    chain:
+      - { harness: devin, model: swe-2-high }
+      - { harness: devin, model: deepseek-v4-1-flash-1017-high }

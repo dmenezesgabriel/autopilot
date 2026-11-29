@@ -1,4 +1,5 @@
 import { parseChoiceFile, type ChoiceOverride } from "./agent-choice.ts";
+import { parseRotationFile, type RotationState } from "./rotation.ts";
 import type { JournalEvent } from "./journal-summary.ts";
 import type { Answer } from "./mailbox.ts";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -55,6 +56,24 @@ export class RunDir {
 
   private choicePath(): string {
     return join(this.path, "choice.json");
+  }
+
+  /**
+   * Records when each fallback chain element may be tried again. Written whole and renamed, like the
+   * choice file, so the loop never reads half of it.
+   */
+  async writeRotation(state: RotationState): Promise<void> {
+    await ensurePrivateDir(this.path);
+    const temporary = join(this.path, "rotation.json.tmp");
+    await writeFile(temporary, JSON.stringify(state));
+    await rename(temporary, join(this.path, "rotation.json"));
+  }
+
+  /** The recorded rotation state, empty before any was written; a file that is not one is refused with its path. */
+  async readRotation(): Promise<RotationState> {
+    const path = join(this.path, "rotation.json");
+    const text = await readFile(path, "utf8").catch(() => null);
+    return text === null ? { limited: {} } : parseRotationFile(text, path);
   }
 
   async requestStop(): Promise<void> {

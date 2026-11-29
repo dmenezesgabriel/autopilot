@@ -23,6 +23,7 @@ describe("parseWorkflow defaults and sections", () => {
     assert.deepEqual(workflow.rules, []);
     assert.deepEqual(workflow.leftover, { rules: [], wrappers: [] });
     assert.equal(workflow.limitProbe, "none");
+    assert.equal(workflow.fallback, null);
     assert.deepEqual(workflow.handlers, []);
   });
 
@@ -181,6 +182,64 @@ describe("parseWorkflow backlog sources", () => {
     assert.equal(parse("").hostCheck, true);
     assert.equal(parse("preflight: { host_check: false }").hostCheck, false);
     assert.throws(() => parse("preflight: { host_check: 'no' }"), /preflight\.host_check: expected true or false, got "no"/);
+  });
+});
+
+describe("parseWorkflow limits.fallback", () => {
+  const fb = (yaml: string) => parse(`limits: { fallback: ${yaml} }`).fallback;
+
+  it("reads the chain in order, with the default waits", () => {
+    const fallback = fb(`{ chain: [{ harness: devin, model: swe-2-high }, { harness: devin, model: swe-2-flash-high }, { harness: claude, model: sonnet, effort: high }] }`);
+
+    assert.deepEqual(fallback?.chain, [
+      { agent: "devin", model: "swe-2-high", effort: null },
+      { agent: "devin", model: "swe-2-flash-high", effort: null },
+      { agent: "claude", model: "sonnet", effort: "high" },
+    ]);
+    assert.equal(fallback?.minWaitMs, 10 * 60_000);
+    assert.equal(fallback?.retryAfterMs, 30 * 60_000);
+  });
+
+  it("takes a model and effort an entry leaves out from the harnesses table, as `use` does", () => {
+    const fallback = parse(`
+harnesses:
+  devin: { model: swe-2-high }
+  claude: { model: sonnet, effort: high }
+limits: { fallback: { chain: [{ harness: devin }, { harness: claude }] } }
+`).fallback;
+
+    assert.deepEqual(fallback?.chain, [
+      { agent: "devin", model: "swe-2-high", effort: null },
+      { agent: "claude", model: "sonnet", effort: "high" },
+    ]);
+  });
+
+  it("takes its own waits in minutes", () => {
+    const fallback = fb(`{ min_wait_minutes: 25, retry_after_minutes: 90, chain: [{ harness: devin }, { harness: claude }] }`);
+
+    assert.equal(fallback?.minWaitMs, 25 * 60_000);
+    assert.equal(fallback?.retryAfterMs, 90 * 60_000);
+  });
+
+  it("refuses a chain of one or one that repeats a choice, and a harness the loop cannot drive", () => {
+    assert.throws(
+      () => fb(`{ chain: [{ harness: devin }] }`),
+      /limits\.fallback\.chain: expected at least two choices to rotate between/,
+    );
+    assert.throws(
+      () => fb(`{ chain: [{ harness: devin }, { harness: devin }] }`),
+      /limits\.fallback\.chain\[0\]: expected a choice no later entry repeats/,
+    );
+    assert.throws(
+      () => fb(`{ chain: [{ harness: devin }, { harness: gpt }] }`),
+      /limits\.fallback\.chain\[1\]\.harness: expected one of claude, devin, got "gpt"/,
+    );
+  });
+
+  it("refuses an unknown key, a key on an entry, and a negative wait, naming the path", () => {
+    assert.throws(() => fb(`{ chains: [] }`), /limits\.fallback: unknown key "chains"; expected one of min_wait_minutes, retry_after_minutes, chain/);
+    assert.throws(() => fb(`{ chain: [{ harness: devin, model: m, timeout: 1 }, { harness: claude }] }`), /chain\[0\]: unknown key "timeout"/);
+    assert.throws(() => fb(`{ min_wait_minutes: -1, chain: [{ harness: devin }, { harness: claude }] }`), /min_wait_minutes: expected a number of minutes, 0 or more, got -1/);
   });
 });
 

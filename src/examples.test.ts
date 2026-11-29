@@ -9,7 +9,7 @@ const NAMES = readdirSync(DIR).filter((file) => file.endsWith(".yaml")).map((fil
 
 describe("the shipped examples", () => {
   it("are there, so a repository has something to start from", () => {
-    assert.deepEqual(NAMES.sort(), ["command-backlog", "failover", "guardrails", "minimal"]);
+    assert.deepEqual(NAMES.sort(), ["command-backlog", "devin-chain", "failover", "guardrails", "minimal"]);
   });
 
   it("each read without error, so a typo in one never ships", async () => {
@@ -39,13 +39,27 @@ describe("the guardrails example", () => {
 });
 
 describe("the failover example", () => {
-  it("has each harness's own settings and a handler that switches harness and yields on a limit", async () => {
+  it("has each harness's own settings and a fallback chain that rotates between them on a limit", async () => {
     const workflow = await load("failover");
-    const handler = workflow.handlers[0];
 
     assert.equal(workflow.harnesses["devin"]?.command, "devin");
     assert.equal(workflow.limitProbe, "cam");
-    assert.deepEqual(handler?.actions.map((action) => action.kind), ["use", "yield"]);
+    assert.deepEqual(workflow.fallback?.chain, [
+      { agent: "claude", model: "sonnet", effort: "high" },
+      { agent: "devin", model: "swe-2-high", effort: null },
+    ]);
+  });
+});
+
+describe("the devin-chain example", () => {
+  it("has a chain of two models of one harness, so a limit moves the running session in place", async () => {
+    const workflow = await load("devin-chain");
+
+    assert.deepEqual(workflow.fallback?.chain, [
+      { agent: "devin", model: "swe-2-high", effort: null },
+      { agent: "devin", model: "deepseek-v4-1-flash-1017-high", effort: null },
+    ]);
+    assert.equal(workflow.fallback?.minWaitMs, 10 * 60_000);
   });
 });
 

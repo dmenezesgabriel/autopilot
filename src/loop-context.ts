@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import type { GitCli } from "./git-probe.ts";
 import type { LoopEvent, Mailbox } from "./mailbox.ts";
+import type { RotationState } from "./rotation.ts";
 import type { RunDir } from "./run-dir.ts";
 import type { Workflow } from "./workflow.ts";
 import type { WorkflowEngine } from "./workflow-engine.ts";
@@ -30,4 +31,18 @@ export function promptFileOf(context: LoopContext): string {
 
 export function planFollowUpOf(context: LoopContext): string | null {
   return context.flags.planFollowUp ?? context.workflow.planFollowUp;
+}
+
+/**
+ * The rotation state, or the empty one when `rotation.json` does not read: a corrupt file is journaled
+ * and no choice counts as marked, as a corrupt `choice.json` keeps the current choice.
+ */
+export async function rotationStateOf(context: LoopContext): Promise<RotationState> {
+  try {
+    return await context.runDir.readRotation();
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    await context.emit({ type: "agent_choice_invalid", error: reason });
+    return { limited: {} };
+  }
 }

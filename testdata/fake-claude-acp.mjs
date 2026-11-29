@@ -11,6 +11,8 @@
 //   silentFirstTurn: text                                   first working turn ends with this message and no work
 //   rateLimit: { resetsInSeconds, type }                    first working turn ends on a rejected usage limit
 //   hold: true                                              the working turn never ends, so a test can kill the loop mid-session
+//   models: { current, offered: [id, ...] }                 reports a model option, takes `session/set_config_option` for it (an id it
+//                                                           does not offer is an error reply) and logs each selection to models.log
 import { execSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -31,6 +33,9 @@ let limited = false;
 let nextRequestId = 100;
 const waiting = new Map();
 let cwd = process.cwd();
+let model = me.models?.current;
+const configOptions = () =>
+  me.models === undefined ? [] : [{ id: "model", category: "model", currentValue: model, options: me.models.offered.map((value) => ({ value })) }];
 
 const send = (message) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
 const update = (body) => send({ method: "session/update", params: { sessionId, update: body } });
@@ -130,11 +135,16 @@ async function onRequest(message) {
   if (method === "initialize") return send({ id, result: INIT });
   if (method === "session/new") {
     cwd = params.cwd ?? cwd;
-    return send({ id, result: { sessionId, modes: { currentModeId: "auto", availableModes: MODES }, configOptions: [] } });
+    return send({ id, result: { sessionId, modes: { currentModeId: "auto", availableModes: MODES }, configOptions: configOptions() } });
   }
   if (method === "session/set_config_option") {
     if (params.configId === "mode") setMode(params.value);
-    return send({ id, result: { configOptions: [] } });
+    if (params.configId === "model" && me.models !== undefined) {
+      if (!me.models.offered.includes(params.value)) return send({ id, error: { code: -32602, message: `fake agent: model ${params.value} is not offered` } });
+      model = params.value;
+      log("models.log", `session ${n}: ${params.value}`);
+    }
+    return send({ id, result: { configOptions: configOptions() } });
   }
   if (method === "session/prompt") {
     log(`prompts-${n}.log`, params.prompt.map((block) => block.text ?? block.resource?.text ?? "").join("\n---\n"));

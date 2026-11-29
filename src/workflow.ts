@@ -3,7 +3,8 @@ import { AGENT_NAMES } from "./agents/index.ts";
 import { EVENT_NAMES, defaultWakeEvents, isEventName, type EventName } from "./event-registry.ts";
 import { asObject, bool, fail, lines, list, number, onlyKeys, optionalText, oneOf, regex, text, type Obj } from "./shape.ts";
 import type { WrapperRule } from "./process-wrapper.ts";
-import type { HarnessSettings } from "./agent-choice.ts";
+import { sameChoice, type AgentChoice, type HarnessSettings } from "./agent-choice.ts";
+import type { FallbackChain } from "./rotation.ts";
 import { parseHandlers, type Handler } from "./workflow-handlers.ts";
 import { readYaml } from "./yaml-reader.ts";
 
@@ -36,6 +37,8 @@ export type Workflow = {
   /** Whether a busy host (load above the cores, tasks stalled for memory) holds a new session back. */
   hostCheck: boolean;
   limitProbe: LimitProbeKind;
+  /** The choices a limit rotates through, in priority order; null sleeps or halts as it always did. */
+  fallback: FallbackChain | null;
   /** The events a watching orchestrator is woken for. */
   wake: EventName[];
   handlers: Handler[];
@@ -75,19 +78,21 @@ export function parseWorkflow(source: string, name: string): Workflow {
   const schemaVersion = checkedSchemaVersion(raw, name);
   const plan = section(raw, "plan", ["follow_up"], name);
   const preflight = section(raw, "preflight", ["leftover", "wrappers", "host_check"], name);
-  const limits = section(raw, "limits", ["probe"], name);
+  const limits = section(raw, "limits", ["probe", "fallback"], name);
+  const harnesses = harnessTable(raw, name);
   return {
     schemaVersion,
     prompt: text(raw, "prompt", name, "prompt-execution.md"),
     runDir: text(raw, "run_dir", name, DEFAULT_RUN_DIR_NAME),
     backlog: parseBacklog(raw, name),
     harness: harnessName(raw["harness"] ?? null, `${name}.harness`),
-    harnesses: harnessTable(raw, name),
+    harnesses,
     planFollowUp: optionalText(plan, "follow_up", `${name}.plan`),
     rules: lines(raw, "rules", name),
     leftover: { rules: leftoverRules(preflight, name), wrappers: wrapperRules(preflight, name) },
     hostCheck: bool(preflight, "host_check", `${name}.preflight`, true),
     limitProbe: oneOf(limits, "probe", `${name}.limits`, ["cam", "none"], "none"),
+    fallback: parseFallback(limits, harnesses, name),
     wake: wakeEvents(raw, name),
     handlers: parseHandlersAt(raw, name),
   };
@@ -179,6 +184,54 @@ function harnessTable(raw: Obj, name: string): Record<string, HarnessSettings> {
     settings[harness] = { model: optionalText(obj, "model", where), effort: optionalText(obj, "effort", where), command: optionalText(obj, "command", where) };
   }
   return settings;
+}
+
+const MINUTES = 60_000;
+
+/**
+ * The `limits.fallback:` section: the choices a long limit rotates through, in priority order. A wait
+ * under `min_wait_minutes` is slept off inside the session instead (it keeps its context, and a yield
+ * abandons it); a limit with no reset time is re-probed after `retry_after_minutes`. Each chain entry
+ * names a harness and may name a model and effort; ones it does not name resolve through `harnesses:`,
+ * the same places `autopilot use` resolves them.
+ */
+function parseFallback(limits: Obj, harnesses: Record<string, HarnessSettings>, name: string): FallbackChain | null {
+  const where = `${name}.limits.fallback`;
+  if (limits["fallback"] === undefined) return null;
+  const obj = asObject(limits["fallback"], where);
+  onlyKeys(obj, ["min_wait_minutes", "retry_after_minutes", "chain"], where);
+  const chain = list(obj, "chain", where).map((entry, at) =>
+    chainElement(entry, harnesses, `${where}.chain[${at}]`));
+  if (chain.length < 2) fail(`${where}.chain`, "at least two choices to rotate between", chain);
+  for (const [at, element] of chain.entries()) {
+    if (chain.slice(at + 1).some((other) => sameChoice(other, element))) {
+      fail(`${where}.chain[${at}]`, "a choice no later entry repeats", element);
+    }
+  }
+  const minWait = minutes(obj, "min_wait_minutes", where, 10);
+  const retryAfter = minutes(obj, "retry_after_minutes", where, 30);
+  return { minWaitMs: minWait * MINUTES, retryAfterMs: retryAfter * MINUTES, chain };
+}
+
+function minutes(obj: Obj, key: string, where: string, fallback: number): number {
+  const value = number(obj, key, where, fallback);
+  if (value < 0) return fail(`${where}.${key}`, "a number of minutes, 0 or more", value);
+  return value;
+}
+
+function chainElement(entry: unknown, harnesses: Record<string, HarnessSettings>, where: string): AgentChoice {
+  const obj = asObject(entry, where);
+  onlyKeys(obj, ["harness", "model", "effort"], where);
+  const agent = obj["harness"];
+  if (typeof agent !== "string" || !AGENT_NAMES.includes(agent)) {
+    return fail(`${where}.harness`, `one of ${AGENT_NAMES.join(", ")}`, agent);
+  }
+  const settings = harnesses[agent];
+  return {
+    agent,
+    model: optionalText(obj, "model", where) ?? settings?.model ?? null,
+    effort: optionalText(obj, "effort", where) ?? settings?.effort ?? null,
+  };
 }
 
 function leftoverRules(preflight: Obj, name: string): LeftoverRule[] {

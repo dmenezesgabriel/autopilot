@@ -19,6 +19,8 @@ export type SessionScript = {
   /** The working turn never ends, so a test can kill the loop while the session is open. */
   hold?: boolean;
   rateLimit?: { resetsInSeconds?: number; type?: string };
+  /** The agent offers these models and runs on `current`; each selection is logged to `models.log`. */
+  models?: { current: string; offered: string[] };
 };
 
 export type LoopCase = {

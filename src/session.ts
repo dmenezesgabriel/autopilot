@@ -7,16 +7,18 @@ import {
   type AgentHandlers,
   type PromptBlock,
 } from "./acp-agent.ts";
-import type { AgentChoice } from "./agent-choice.ts";
+import { type AgentChoice } from "./agent-choice.ts";
 import type { AgentProfile } from "./agent-profile.ts";
 import { profileFor } from "./agents/index.ts";
 import { BackgroundExitWatcher, fileTaskOutputs } from "./background-exit-watcher.ts";
 import { systemClock } from "./clock.ts";
+import { ChainSession, type RotationStore } from "./chain-session.ts";
+import { acpApplier } from "./choice-applier.ts";
 import { buildHandlers } from "./handlers.ts";
 import { runIteration, type IterationOutcome } from "./iteration.ts";
 import { RpcError } from "./json-rpc.ts";
 import { limitProbeFor } from "./limit-probe.ts";
-import { planFollowUpOf, promptFileOf, type LoopContext } from "./loop-context.ts";
+import { planFollowUpOf, promptFileOf, rotationStateOf, type LoopContext } from "./loop-context.ts";
 import { liveArgvOf, nodeProcfs } from "./proc-tree.ts";
 import { spawnAcpAgent, type SpawnedAgent } from "./spawn-agent.ts";
 
@@ -192,6 +194,7 @@ async function driveSession(
     model,
     effort,
   });
+  const walk = chainSessionOf(context, choice, agent);
   return runIteration({
     agent,
     ledger,
@@ -213,7 +216,29 @@ async function driveSession(
     probeShellExits,
     yieldOnLimit: (wakeAt) =>
       context.engine.yieldReason({ type: "rate_limited", wakeAt }),
+    rotateOnLimit: async (limit, now) => (await walk?.onLimit(limit, now)) ?? null,
+    probePreferred: async (now) => (await walk?.probePreferred(now)) ?? null,
   });
+}
+
+/**
+ * The session's place in the workflow's fallback chain, or null when the workflow has none. The marks
+ * are read through {@link rotationStateOf}, so a corrupt `rotation.json` is journaled and counts as no
+ * marks, as a corrupt `choice.json` keeps the current choice.
+ */
+function chainSessionOf(
+  context: LoopContext,
+  choice: SessionChoice,
+  agent: AcpAgent,
+): ChainSession | null {
+  const fb = context.workflow.fallback;
+  if (fb === null) return null;
+  const current: AgentChoice = { agent: choice.profile.name, model: choice.model, effort: choice.effort };
+  const marks: RotationStore = {
+    read: () => rotationStateOf(context),
+    write: (state) => context.runDir.writeRotation(state),
+  };
+  return new ChainSession(fb, current, acpApplier(agent), marks, context.emit);
 }
 
 export async function runSession(
