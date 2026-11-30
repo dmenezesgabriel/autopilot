@@ -7,9 +7,9 @@ import { defaultWakeEvents, EVENT_NAMES, EVENTS, isEventName } from "./event-reg
 
 const SRC = dirname(fileURLToPath(import.meta.url));
 
-/** `type: "x"` strings in the source that name an agent signal, a schema, or the one line printed to stderr when the loop crashes before it has a journal. */
+/** `type: "x"` strings in the source that name an agent signal, a schema, an MCP transport, or the one line printed to stderr when the loop crashes before it has a journal. */
 const NOT_EVENTS: ReadonlySet<string> = new Set([
-  "agent_message", "agent_stopped", "array", "background_task_id", "loop_crashed", "object", "plan_proposed",
+  "agent_message", "agent_stopped", "array", "background_task_id", "http", "loop_crashed", "object", "plan_proposed",
   "rate_limit", "resource", "string", "text", "tool_command", "tool_finished", "tool_output",
   "tool_started", "vendor",
 ]);

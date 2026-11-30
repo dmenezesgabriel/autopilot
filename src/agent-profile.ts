@@ -21,6 +21,16 @@ export interface AgentProfile {
   /** The executable started when `--agent-command` names none, resolved from PATH. */
   readonly defaultCommand: string;
   readonly launchArgs: readonly string[];
+  /**
+   * Whether the agent's own question tool reaches nobody (opencode dismisses it under ACP), so the loop hosts
+   * an `ask_orchestrator` tool for the session instead.
+   */
+  readonly questionsByTool: boolean;
+  /**
+   * The variables the agent is started with on top of the environment the loop inherited (the loop's own
+   * choices, never the operator's repository). `inherited` is passed so an operator's own value is kept.
+   */
+  launchEnv(inherited: Readonly<Record<string, string | undefined>>): Record<string, string>;
   /** The mode that runs without asking: where an approved plan is carried out. */
   readonly bypassMode: string;
   /** The plan-exit options the agent offers; null when it has no plan-exit request and its plan turn ends the turn instead. */

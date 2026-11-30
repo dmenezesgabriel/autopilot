@@ -2,6 +2,7 @@ import type { AgentDialect, PermissionAsk, Question } from "./agent-dialect.ts";
 import type { AgentSignal } from "./agent-signal.ts";
 import { isStopReason, STOP_REASONS, type StopReason } from "./decide.ts";
 import { JsonRpcConnection, RpcError, type LineChannel } from "./json-rpc.ts";
+import type { McpServerRef } from "./mcp-http-server.ts";
 
 export interface AgentHandlers {
   onSignal(signal: AgentSignal): void;
@@ -112,10 +113,10 @@ export class AcpAgent {
     });
   }
 
-  async newSession(cwd: string): Promise<string> {
+  async newSession(cwd: string, mcpServers: readonly McpServerRef[] = []): Promise<string> {
     const reply = (await this.rpc.request("session/new", {
       cwd,
-      mcpServers: [],
+      mcpServers,
     })) as { sessionId: string; configOptions?: ConfigOption[] };
     this.sessionId = reply.sessionId;
     this.chosen.model = optionOf(reply.configOptions, MODEL);

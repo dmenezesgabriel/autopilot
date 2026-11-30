@@ -1,6 +1,7 @@
 import type { AgentProfile } from "../../agent-profile.ts";
 import { OpencodeDialect } from "./dialect.ts";
 import { classifyOpencodeError } from "./limit-text.ts";
+import { denyingQuestions } from "./inline-config.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -17,6 +18,8 @@ export const OPENCODE_PROFILE: AgentProfile = {
   name: "opencode",
   defaultCommand: "opencode",
   launchArgs: ["acp"],
+  questionsByTool: true,
+  launchEnv: (inherited) => ({ OPENCODE_CONFIG_CONTENT: denyingQuestions(inherited["OPENCODE_CONFIG_CONTENT"]) }),
   bypassMode: "build",
   exitPlan: null,
   timing: {

@@ -20,19 +20,21 @@ const KILL_AFTER_MS = 10_000;
  * somewhere unexpected.
  *
  * @example
- * const spawned = spawnAcpAgent("/repo", "/repo/.run/acp.jsonl", "claude-agent-acp", []);
+ * const spawned = spawnAcpAgent("/repo", "/repo/.run/acp.jsonl", "claude-agent-acp", [], { SOME_VAR: "1" });
  */
 export function spawnAcpAgent(
   cwd: string,
   transcriptPath: string,
   command: string,
   args: readonly string[],
+  launchEnv: Readonly<Record<string, string>> = {},
 ): SpawnedAgent {
   // The installed agent is resolved from PATH on purpose (or named by the
   // caller when the shell has no nvm): the loop must run whichever version is
   // installed, as the manual workflow does.
   const child = spawn(command, [...args], {
     cwd,
+    env: { ...process.env, ...launchEnv },
     stdio: ["pipe", "pipe", "ignore"],
   });
   const record = (dir: "in" | "out", line: string): void => {

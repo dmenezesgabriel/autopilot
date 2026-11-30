@@ -16,6 +16,8 @@ export const DEVIN_PROFILE: AgentProfile = {
   name: "devin",
   defaultCommand: "devin",
   launchArgs: ["acp"],
+  launchEnv: () => ({}),
+  questionsByTool: false,
   bypassMode: "bypass",
   exitPlan: { bypassOptionId: "plan_bypass", declineOptionId: null },
   timing: {

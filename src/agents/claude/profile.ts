@@ -15,6 +15,8 @@ export const CLAUDE_PROFILE: AgentProfile = {
   name: "claude",
   defaultCommand: "claude-agent-acp",
   launchArgs: [],
+  launchEnv: () => ({}),
+  questionsByTool: false,
   bypassMode: "bypassPermissions",
   exitPlan: { bypassOptionId: "exit-plan-bypass", declineOptionId: "reject" },
   timing: {

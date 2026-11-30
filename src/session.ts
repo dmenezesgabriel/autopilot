@@ -21,6 +21,8 @@ import { limitProbeFor } from "./limit-probe.ts";
 import { planFollowUpOf, promptFileOf, rotationStateOf, type LoopContext } from "./loop-context.ts";
 import { liveArgvOf, nodeProcfs } from "./proc-tree.ts";
 import { spawnAcpAgent, type SpawnedAgent } from "./spawn-agent.ts";
+import { askOrchestratorTool } from "./ask-tool.ts";
+import { McpToolServer } from "./mcp-http-server.ts";
 
 const BACKGROUND_POLL_MS = 10_000;
 
@@ -91,7 +93,13 @@ type Session = {
   watcher: BackgroundExitWatcher;
   agent: AcpAgent;
   probeShellExits: (() => Promise<void>) | null;
+  /** The `ask_orchestrator` tool server, for a harness whose own question tool reaches nobody; null otherwise. */
+  askServer: McpToolServer | null;
 };
+
+function askServerOf(context: LoopContext): McpToolServer {
+  return new McpToolServer([askOrchestratorTool((questions) => context.mailbox.askQuestions(questions))]);
+}
 
 /**
  * Starts the agent and wires its callbacks. An agent that reports no exit for
@@ -106,6 +114,7 @@ function openSession(context: LoopContext, choice: SessionChoice): Session {
     join(context.runDir.path, `acp-${stamp}.jsonl`),
     choice.command,
     choice.profile.launchArgs,
+    choice.profile.launchEnv(process.env),
   );
   const ledger = new ActivityLedger();
   const handlers = buildHandlers({
@@ -144,6 +153,7 @@ function openSession(context: LoopContext, choice: SessionChoice): Session {
     probeShellExits: choice.profile.probesShellLiveness
       ? () => probeShellExits(spawned, ledger, handlers)
       : null,
+    askServer: choice.profile.questionsByTool ? askServerOf(context) : null,
   };
 }
 
@@ -175,10 +185,11 @@ async function probeShellExits(
 async function driveSession(
   context: LoopContext,
   choice: SessionChoice,
-  { agent, ledger, probeShellExits }: Session,
+  { agent, ledger, probeShellExits, askServer }: Session,
 ): Promise<IterationOutcome> {
   await agent.initialize();
-  const sessionId = await agent.newSession(context.repoRoot);
+  const mcpServers = askServer === null ? [] : [await askServer.start()];
+  const sessionId = await agent.newSession(context.repoRoot, mcpServers);
   const model =
     choice.model === null
       ? agent.currentModel()
@@ -263,6 +274,7 @@ export async function runSession(
   } finally {
     session.watcher.stopAll();
     await session.spawned.stop();
+    await session.askServer?.stop();
   }
 }
 

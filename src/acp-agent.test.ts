@@ -419,3 +419,24 @@ describe("AcpAgent prompt", () => {
     }
   });
 });
+
+describe("AcpAgent session/new", () => {
+  const SERVER = { type: "http" as const, name: "autopilot", url: "http://127.0.0.1:1/mcp", headers: [{ name: "authorization", value: "Bearer t" }] };
+
+  it("opens the session with no MCP servers unless it is given some", async () => {
+    const connected = connect();
+    const opening = connected.agent.newSession("/repo");
+    assertPartial(connected.channel.sent[0], { method: "session/new", params: { cwd: "/repo", mcpServers: [] } });
+    connected.channel.deliver({ id: 1, result: { sessionId: "s1" } });
+    await opening;
+  });
+
+  it("hands the agent the MCP servers the loop hosts for this session", async () => {
+    const connected = connect();
+    const opening = connected.agent.newSession("/repo", [SERVER]);
+    assertPartial(connected.channel.sent[0], { params: { mcpServers: [SERVER] } });
+    connected.channel.deliver({ id: 1, result: { sessionId: "s1" } });
+    await opening;
+  });
+});
+
