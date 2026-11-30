@@ -6,3 +6,4 @@ dist/
 research_repos/
 local/
 .sensitive-strings.local
+.claude/skills/
