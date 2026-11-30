@@ -39,6 +39,7 @@ export function build(turnsFor: (parts: Parts) => Array<() => StopReason>) {
     },
     openingPrompt: [{ type: "text", text: "run the task" }],
     planFollowUp: null,
+    planEndsWithTurn: false,
     timing: TIMING,
     bypassMode: CLAUDE_PROFILE.bypassMode,
     classifyError: CLAUDE_PROFILE.classifyError,

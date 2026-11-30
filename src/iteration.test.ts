@@ -89,6 +89,135 @@ describe("runIteration plan follow-up", () => {
   });
 });
 
+describe("runIteration for an agent whose plan ends its turn", () => {
+  const FOLLOW_UP = "/engineering-mode";
+  const APPROVED =
+    "The plan below is approved. Carry it out now, in this turn, and verify the result.";
+
+  /** A plan-mode turn: the agent says its plan and stops, with no exit request, as opencode's plan agent does. */
+  const saysPlan =
+    ({ ledger }: Parts, text = "1. create hi.txt\n2. commit"): (() => StopReason) =>
+    () => {
+      ledger.apply({ type: "agent_message", text });
+      return "end_turn";
+    };
+
+  it("takes the words of a turn that ended in plan mode as the plan, leaves plan mode and sends it under the follow-up", async () => {
+    const { deps, agent, events } = build((parts) => [saysPlan(parts), commitsInBypass(parts)]);
+    deps.planFollowUp = FOLLOW_UP;
+    deps.planEndsWithTurn = true;
+
+    const outcome = await runIteration(deps);
+
+    assert.deepEqual(agent.modes, ["plan", "bypassPermissions"]);
+    assert.equal(agent.promptTexts()[1], `${FOLLOW_UP}\n\n${APPROVED}\n\n1. create hi.txt\n2. commit`);
+    assert.ok(events.some((entry) => isDeepStrictEqual(entry, { type: "plan_approved", via: FOLLOW_UP })));
+    assert.equal(outcome.kind, "done");
+  });
+
+  it("asks the orchestrator, as before, when no follow-up command is configured", async () => {
+    const { deps, askReply } = build((parts) => [saysPlan(parts), commitsInBypass(parts)]);
+    deps.planEndsWithTurn = true;
+
+    await runIteration(deps);
+
+    assert.deepEqual(askReply.calls[0]?.[0], "plan_not_exited");
+  });
+
+  it("leaves an agent that has its own plan exit alone: its words are not a plan", async () => {
+    const { deps, askReply } = build((parts) => [saysPlan(parts), commitsInBypass(parts)]);
+    deps.planFollowUp = FOLLOW_UP;
+
+    await runIteration(deps);
+
+    assert.deepEqual(askReply.calls[0]?.[0], "plan_not_exited");
+  });
+
+  it("does not approve a turn that said nothing", async () => {
+    const { deps, askReply } = build((parts) => [saysPlan(parts, "  "), commitsInBypass(parts)]);
+    deps.planFollowUp = FOLLOW_UP;
+    deps.planEndsWithTurn = true;
+
+    await runIteration(deps);
+
+    assert.deepEqual(askReply.calls[0]?.[0], "plan_not_exited");
+  });
+
+  it("does not take a rejected limit's text for a plan", async () => {
+    const { deps, agent, ledger } = build(({ ledger }) => [
+      () => {
+        ledger.apply({ type: "agent_message", text: "usage limit reached" });
+        ledger.apply({ type: "rate_limit", status: "rejected", resetsAtMs: null, limitType: null });
+        return "end_turn";
+      },
+    ]);
+    deps.planFollowUp = FOLLOW_UP;
+    deps.planEndsWithTurn = true;
+    deps.timing = { ...TIMING, limitPollMs: 1 };
+    deps.yieldOnLimit = () => "stop here";
+
+    await runIteration(deps);
+
+    assert.deepEqual(agent.modes, ["plan"]);
+    assert.equal(ledger.proposedPlan, null);
+    assert.equal(ledger.planDeclined, false);
+  });
+
+  it("does not take the words of a turn that stopped for another reason, such as running out of tokens", async () => {
+    const { deps, agent, ledger } = build((parts) => [
+      () => {
+        parts.ledger.apply({ type: "agent_message", text: "1. half a plan" });
+        return "max_tokens";
+      },
+      commitsInBypass(parts),
+    ]);
+    deps.planFollowUp = FOLLOW_UP;
+    deps.planEndsWithTurn = true;
+
+    const outcome = await runIteration(deps);
+
+    assert.deepEqual(agent.modes, ["plan"]);
+    assert.equal(ledger.planDeclined, false);
+    assert.equal(outcome.kind, "done");
+  });
+
+  it("does not take the words of a turn that ended outside plan mode: there is no plan to approve", async () => {
+    const { deps, agent, askReply } = build((parts) => [
+      () => {
+        parts.ledger.apply({ type: "mode_changed", mode: "bypassPermissions" });
+        parts.ledger.apply({ type: "agent_message", text: "I did some work" });
+        return "end_turn";
+      },
+      commitsInBypass(parts),
+    ]);
+    deps.planFollowUp = FOLLOW_UP;
+    deps.planEndsWithTurn = true;
+
+    await runIteration(deps);
+
+    assert.deepEqual(agent.modes, ["plan"]);
+    assert.deepEqual(askReply.calls[0]?.[0], "no_commit");
+  });
+
+  it("keeps a plan the agent proposed itself", async () => {
+    const { deps, agent } = build((parts) => [
+      ({ ledger }: Parts = parts) => {
+        ledger.apply({ type: "plan_proposed", plan: "the agent's own" });
+        ledger.apply({ type: "agent_message", text: "something else" });
+        ledger.planDeclined = true;
+        return "end_turn";
+      },
+      commitsInBypass(parts),
+    ]);
+    deps.planFollowUp = FOLLOW_UP;
+    deps.planEndsWithTurn = true;
+
+    await runIteration(deps);
+
+    assert.equal(agent.promptTexts()[1], `${FOLLOW_UP}\n\n${APPROVED}\n\nthe agent's own`);
+  });
+});
+
 describe("runIteration", () => {
   it("is done when the agent stopped in bypass with a new commit and a clean tree", async () => {
     const { deps, agent } = build((parts) => [commitsInBypass(parts)]);

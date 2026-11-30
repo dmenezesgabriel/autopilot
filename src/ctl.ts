@@ -20,7 +20,7 @@ const USAGE = `usage:
   status                       what runs, what waits, what finished, what was decided
   answer <id> [--why <reason>] <label>...   one label per question of a needs_answer event
   reply  <id> [--why <reason>] <text>       the free-text reply to a needs_reply event
-  use <harness> [--model <id>] [--effort <value>]  run the next session on that harness (claude, devin);
+  use <harness> [--model <id>] [--effort <value>]  run the next session on that harness (claude, devin, opencode);
                                       anything not said comes from the workflow; a running session is
                                       never interrupted
   use --reset                          remove the override: the workflow's settings apply again

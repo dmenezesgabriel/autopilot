@@ -41,12 +41,12 @@ describe("useArguments", () => {
       () => useArguments(["gemini"]),
       (error: Error) =>
         error.message.includes('"gemini"') &&
-        error.message.includes("claude, devin"),
+        error.message.includes("claude, devin, opencode"),
     );
   });
 
   it("refuses no agent, and a flag with no value, instead of switching to something nobody asked for", () => {
-    assert.throws(() => useArguments([]), /harness must be one of claude, devin, got none/);
+    assert.throws(() => useArguments([]), /harness must be one of claude, devin, opencode, got none/);
     assert.throws(
       () => useArguments(["devin", "--model"]),
       /--model needs a model id the harness offers, got none/,

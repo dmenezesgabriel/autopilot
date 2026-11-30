@@ -99,11 +99,14 @@ What the chain cannot know, it does not guess. Order it across real boundaries: 
 The workflow says which harness (the agent program) drives sessions and what each one runs on:
 
 ```yaml
-harness: claude                 # claude | devin; default claude
+harness: claude                 # claude | devin | opencode; default claude
 harnesses:                      # each harness's own settings
   claude: { model: sonnet, effort: high, command: claude-agent-acp }
   devin:  { model: swe-2-high, command: devin }
+  opencode: { model: opencode/deepseek-v4.1-flash-free, command: opencode }
 ```
+
+`opencode` runs `opencode acp` (measured on 2.0.10), and its models are `provider/model` ids (`opencode/deepseek-v4.1-flash-free`; `opencode models` lists them). It differs from the other two in three ways, all measured. It has no plan-exit request: its read-only `plan` mode states the plan in its message and stops. So with `plan: { follow_up: ... }` set, the words of a plan turn that ended in `plan` mode are the plan, sent after the switch to `build` as for any other harness; without a follow-up the orchestrator is asked, as for any stop in plan mode. Its `question` tool is dismissed under ACP, so an opencode session cannot ask the orchestrator anything: tell it in the prompt to decide, not ask. And it has no background shells, so nothing waits on one. Only its free-usage limit text ("Rate limit exceeded", HTTP 429) is classified, as a limit with no reset time; how a provider error reaches the prompt reply is not yet observed, and an out-of-credit failure is not read as a limit.
 
 `command` is the executable (default: the harness's own, found on `PATH`). A model or effort left out is the harness's own default. They are per harness because a model one harness offers is not one another does: switching harness uses that harness's settings, and never carries a model across.
 

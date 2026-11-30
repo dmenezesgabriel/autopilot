@@ -23,7 +23,8 @@ export interface AgentProfile {
   readonly launchArgs: readonly string[];
   /** The mode that runs without asking: where an approved plan is carried out. */
   readonly bypassMode: string;
-  readonly exitPlan: ExitPlanOptions;
+  /** The plan-exit options the agent offers; null when it has no plan-exit request and its plan turn ends the turn instead. */
+  readonly exitPlan: ExitPlanOptions | null;
   readonly timing: IterationTiming;
   /**
    * Whether the agent runs on the Claude accounts a limit probe reads. A probe that says a Claude account

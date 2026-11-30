@@ -72,7 +72,7 @@ describe("describeNextSession", () => {
   it("says the current choice stays for a harness the loop cannot drive", async () => {
     await writeFile(join(dir, "choice.json"), '{"agent":"gemini","model":null,"effort":null}');
 
-    assert.deepEqual(await describeNextSession(runDir, DEVIN_IN_WORKFLOW), ['next session: the current choice stays, because harness "gemini" is not one of claude, devin']);
+    assert.deepEqual(await describeNextSession(runDir, DEVIN_IN_WORKFLOW), ['next session: the current choice stays, because harness "gemini" is not one of claude, devin, opencode']);
   });
 
   it("says nothing of a chain the resolved choice is not part of", async () => {

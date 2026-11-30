@@ -17,8 +17,8 @@ export type HandlerDeps = {
   watchBackground(shellId: string, outputPath: string): void;
   /** Decline the agent's plan exit, so the turn ends and the loop approves the plan itself with a follow-up command. */
   declinePlanExit: boolean;
-  /** The options the agent offers when it asks to leave plan mode. */
-  exitPlan: ExitPlanOptions;
+  /** The options the agent offers when it asks to leave plan mode; null for an agent that never asks. */
+  exitPlan: ExitPlanOptions | null;
 };
 
 /**
@@ -62,8 +62,8 @@ async function exitPlan(
   if (deps.declinePlanExit && deps.ledger.proposedPlan !== null) {
     return declinePlan(deps, offered);
   }
-  const { bypassOptionId } = deps.exitPlan;
-  if (offered.includes(bypassOptionId)) return bypassOptionId;
+  const bypassOptionId = deps.exitPlan?.bypassOptionId;
+  if (bypassOptionId !== undefined && offered.includes(bypassOptionId)) return bypassOptionId;
   await deps.emit({ type: "exit_plan_bypass_missing", offered });
   return null;
 }
@@ -73,7 +73,7 @@ async function declinePlan(
   deps: HandlerDeps,
   offered: string[],
 ): Promise<string | null> {
-  const { declineOptionId } = deps.exitPlan;
+  const declineOptionId = deps.exitPlan?.declineOptionId ?? null;
   if (declineOptionId !== null && !offered.includes(declineOptionId)) {
     await deps.emit({ type: "exit_plan_reject_missing", offered });
     return null;

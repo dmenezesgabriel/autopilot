@@ -85,6 +85,6 @@ describe("handlers", () => {
     assert.throws(() => handlers("  iteration_done:\n    - when: {}"), /\.do: expected an action or a list of actions/);
     assert.throws(() => handlers("  iteration_done:\n    - do: { explode: true }"), /expected one action: answer, reply, run, use, stop, yield/);
     assert.throws(() => handlers("  iteration_done:\n    - do: { stop: true, run: x }"), /expected one action/);
-    assert.throws(() => handlers("  iteration_done:\n    - do: { use: { harness: gpt } }"), /use\.harness: expected one of claude, devin, got "gpt"/);
+    assert.throws(() => handlers("  iteration_done:\n    - do: { use: { harness: gpt } }"), /use\.harness: expected one of claude, devin, opencode, got "gpt"/);
   });
 });

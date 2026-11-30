@@ -13,7 +13,7 @@ backlog:
   file: docs/backlog.md
   marker: "← next"                 # the table row carrying this text is the next one
 
-# harness: claude                  # claude | devin: the program that drives sessions
+# harness: claude                  # claude | devin | opencode: the program that drives sessions
 # harnesses:                       # each harness's own settings; a flag or "autopilot use" overrides one field
 #   claude: { model: sonnet, effort: high }
 #   devin: { model: swe-2-high, command: devin }

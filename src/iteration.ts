@@ -37,6 +37,12 @@ export interface IterationDeps {
   openingPrompt: PromptBlock[];
   /** Command (for example a slash-command skill) the approved plan is sent under; null leaves plan approval to the agent's own exit. */
   planFollowUp: string | null;
+  /**
+   * Whether the agent has no plan-exit request, so that the end of a turn it spent in plan mode is its plan
+   * (opencode's plan agent is read-only and states the plan in its message, then stops). Needs `planFollowUp`:
+   * without a command to carry the plan, the loop asks the orchestrator as it does for any other stop in plan mode.
+   */
+  planEndsWithTurn: boolean;
   timing: IterationTiming;
   /** The mode an approved plan is carried out in, by the agent's own name for it. */
   bypassMode: string;
@@ -139,6 +145,7 @@ export async function runIteration(
     const end = await runTurn(deps, prompt);
     const head = await git.head();
     const limit = limitOf(deps, end);
+    if (limit === null) adoptPlanSaid(deps, end);
     const decision = decide(end, {
       mode: ledger.mode,
       working: ledger.isWorking(),
@@ -169,6 +176,23 @@ export async function runIteration(
 }
 
 type Next = { prompt: PromptBlock[] } | { outcome: IterationOutcome };
+
+/**
+ * An agent without a plan-exit request ends its plan turn by stopping: the words of that turn are the plan, and
+ * the loop declines no exit because none was asked, so it marks the plan as handed over the way a declined exit
+ * does and {@link decide} approves it. Nothing is taken when the agent proposed a plan itself, said nothing, or
+ * stopped for any reason other than finishing its turn.
+ */
+function adoptPlanSaid(deps: IterationDeps, end: TurnEnd): void {
+  const { ledger } = deps;
+  if (!deps.planEndsWithTurn || deps.planFollowUp === null) return;
+  if (end.kind !== "stopped" || end.reason !== "end_turn") return;
+  if (ledger.mode !== PLAN_MODE || ledger.proposedPlan !== null) return;
+  const said = ledger.lastMessage();
+  if (said === "") return;
+  ledger.proposedPlan = said;
+  ledger.planDeclined = true;
+}
 
 /**
  * Asks the fallback chain about a limit. A switch in place carries on with `continue` on the new model,

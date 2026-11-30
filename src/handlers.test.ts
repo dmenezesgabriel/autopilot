@@ -17,7 +17,7 @@ import {
 
 function build(
   declinePlanExit = false,
-  exitPlan: ExitPlanOptions = CLAUDE_PROFILE.exitPlan,
+  exitPlan: ExitPlanOptions | null = CLAUDE_PROFILE.exitPlan,
 ) {
   const ledger = new ActivityLedger();
   const clock = new FakeClock();
@@ -279,6 +279,18 @@ describe("buildHandlers plan exit follow-up", () => {
         .map((event) => event.type)
         .includes("exit_plan_reject_missing"),
     );
+  });
+
+  it("refuses an exit request from an agent whose profile has no plan exit, saying what was offered", async () => {
+    const { handlers, events } = build(false, null);
+
+    const chosen = await handlers.onPermission({
+      ...EXIT_PLAN,
+      options: [{ optionId: "once", name: "Allow once", kind: "allow_once" }],
+    });
+
+    assert.equal(chosen, null);
+    assert.ok(events.some((event) => event.type === "exit_plan_bypass_missing"));
   });
 
   it("leaves plan mode through the bypass option the agent names", async () => {

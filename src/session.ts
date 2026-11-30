@@ -207,6 +207,7 @@ async function driveSession(
       context.workflow.rules,
     ),
     planFollowUp: planFollowUpOf(context),
+    planEndsWithTurn: choice.profile.exitPlan === null,
     timing: choice.profile.timing,
     bypassMode: choice.profile.bypassMode,
     classifyError: choice.profile.classifyError,

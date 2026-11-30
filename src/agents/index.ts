@@ -1,9 +1,10 @@
 import type { AgentProfile } from "../agent-profile.ts";
 import { CLAUDE_PROFILE } from "./claude/profile.ts";
 import { DEVIN_PROFILE } from "./devin/profile.ts";
+import { OPENCODE_PROFILE } from "./opencode/profile.ts";
 
 /** Every agent the loop can drive, by the name `--agent` takes. */
-const PROFILES: readonly AgentProfile[] = [CLAUDE_PROFILE, DEVIN_PROFILE];
+const PROFILES: readonly AgentProfile[] = [CLAUDE_PROFILE, DEVIN_PROFILE, OPENCODE_PROFILE];
 
 /** The names `--agent` and `ctl use` take. */
 export const AGENT_NAMES: readonly string[] = PROFILES.map(

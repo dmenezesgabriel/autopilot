@@ -91,8 +91,8 @@ describe("parseWorkflow refusals", () => {
   it("refuses a value of the wrong shape and quotes it", () => {
     assert.throws(() => parse("limits: { probe: cmd }"), /limits\.probe: expected one of cam, none, got "cmd"/);
     assert.throws(() => parse("rules: [1]"), /rules: expected a list of strings, got \[1\]/);
-    assert.throws(() => parse("harness: gpt"), /harness: expected one of claude, devin, got "gpt"/);
-    assert.throws(() => parse("harnesses: { gpt: {} }"), /harnesses\.gpt: expected a known harness \(claude, devin\), got "gpt"/);
+    assert.throws(() => parse("harness: gpt"), /harness: expected one of claude, devin, opencode, got "gpt"/);
+    assert.throws(() => parse("harnesses: { gpt: {} }"), /harnesses\.gpt: expected a known harness \(claude, devin, opencode\), got "gpt"/);
     assert.throws(() => parse("harnesses: { devin: { modle: x } }"), /harnesses\.devin: unknown key "modle"; expected one of model, effort, command/);
   });
 
@@ -241,7 +241,7 @@ limits: { fallback: { chain: [{ harness: devin }, { harness: claude }] } }
     );
     assert.throws(
       () => fb(`{ chain: [{ harness: devin }, { harness: gpt }] }`),
-      /limits\.fallback\.chain\[1\]\.harness: expected one of claude, devin, got "gpt"/,
+      /limits\.fallback\.chain\[1\]\.harness: expected one of claude, devin, opencode, got "gpt"/,
     );
   });
 
