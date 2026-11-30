@@ -209,7 +209,7 @@ async function driveSession(
     planFollowUp: planFollowUpOf(context),
     planEndsWithTurn: choice.profile.exitPlan === null,
     timing: choice.profile.timing,
-    bypassMode: choice.profile.bypassMode,
+    bypassMode: context.workflow.executeModes[choice.profile.name] ?? choice.profile.bypassMode,
     classifyError: choice.profile.classifyError,
     limitProbe: choice.profile.usesClaudeAccounts
       ? limitProbeFor(context.workflow.limitProbe)

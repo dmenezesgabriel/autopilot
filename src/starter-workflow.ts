@@ -15,11 +15,14 @@ backlog:
 
 # harness: claude                  # claude | devin | opencode: the program that drives sessions
 # harnesses:                       # each harness's own settings; a flag or "autopilot use" overrides one field
-#   claude: { model: sonnet, effort: high }
-#   devin: { model: swe-2-high, command: devin }
+#   claude: { model: sonnet, effort: high, modes: { execute: bypassPermissions } }
+#   devin: { model: swe-2-high, command: devin, modes: { execute: bypass } }
+#   opencode: { model: opencode/deepseek-v4.1-flash-free, modes: { execute: build } }   # modes.execute left out: that harness's own default
 
+# Every session starts in plan mode; once the plan is approved the session switches to its harness's
+# execute mode (harnesses.<name>.modes.execute) and is sent "send". The order is fixed: execute is after plan.
 # plan:
-#   follow_up: "/engineering-mode" # command the approved plan is sent under
+#   stages: { plan: {}, execute: { after: plan, send: "/engineering-mode choose the most suitable skills for this plan, then carry it out" } }
 
 # Lines stated to every session after the prompt file.
 rules: []

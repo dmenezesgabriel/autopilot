@@ -7,6 +7,7 @@ import { sameChoice, type AgentChoice, type HarnessSettings } from "./agent-choi
 import type { FallbackChain } from "./rotation.ts";
 import { parseHandlers, type Handler } from "./workflow-handlers.ts";
 import { readYaml } from "./yaml-reader.ts";
+import { parsePlanStages } from "./plan-stages.ts";
 
 /** A process a finished session leaves behind: its command line matches `match` and, when given, `alsoMatch` too. */
 export type LeftoverRule = { match: RegExp; alsoMatch: RegExp | null };
@@ -32,6 +33,8 @@ export type Workflow = {
   harness: string | null;
   harnesses: Record<string, HarnessSettings>;
   planFollowUp: string | null;
+  /** Per harness, the mode an approved plan is carried out in; a harness left out uses its own default (bypass, auto or build by name). */
+  executeModes: Record<string, string>;
   rules: string[];
   leftover: { rules: LeftoverRule[]; wrappers: WrapperRule[] };
   /** Whether a busy host (load above the cores, tasks stalled for memory) holds a new session back. */
@@ -78,7 +81,7 @@ export function parseWorkflow(source: string, name: string): Workflow {
   const raw = asObject(readYaml(source, name) ?? {}, name);
   onlyKeys(raw, TOP_KEYS, name);
   const schemaVersion = checkedSchemaVersion(raw, name);
-  const plan = section(raw, "plan", ["follow_up"], name);
+  const plan = section(raw, "plan", ["follow_up", "stages"], name);
   const preflight = section(raw, "preflight", ["leftover", "wrappers", "host_check", "memory_stall_pct"], name);
   const limits = section(raw, "limits", ["probe", "fallback"], name);
   const harnesses = harnessTable(raw, name);
@@ -89,7 +92,8 @@ export function parseWorkflow(source: string, name: string): Workflow {
     backlog: parseBacklog(raw, name),
     harness: harnessName(raw["harness"] ?? null, `${name}.harness`),
     harnesses,
-    planFollowUp: optionalText(plan, "follow_up", `${name}.plan`),
+    planFollowUp: parsePlanStages(plan, `${name}.plan`).send,
+    executeModes: executeModes(raw, name),
     rules: lines(raw, "rules", name),
     leftover: { rules: leftoverRules(preflight, name), wrappers: wrapperRules(preflight, name) },
     hostCheck: bool(preflight, "host_check", `${name}.preflight`, true),
@@ -191,10 +195,24 @@ function harnessTable(raw: Obj, name: string): Record<string, HarnessSettings> {
     const where = `${name}.harnesses.${harness}`;
     if (!AGENT_NAMES.includes(harness)) fail(where, `a known harness (${AGENT_NAMES.join(", ")})`, harness);
     const obj = asObject(entry ?? {}, where);
-    onlyKeys(obj, ["model", "effort", "command"], where);
+    onlyKeys(obj, ["model", "effort", "command", "modes"], where);
     settings[harness] = { model: optionalText(obj, "model", where), effort: optionalText(obj, "effort", where), command: optionalText(obj, "command", where) };
   }
   return settings;
+}
+
+/** `harnesses.<name>.modes.execute`: the harness's own name for the mode an approved plan runs in. */
+function executeModes(raw: Obj, name: string): Record<string, string> {
+  const table = asObject(raw["harnesses"] ?? {}, `${name}.harnesses`);
+  const modes: Record<string, string> = {};
+  for (const [harness, entry] of Object.entries(table)) {
+    const where = `${name}.harnesses.${harness}.modes`;
+    const obj = asObject(asObject(entry ?? {}, `${name}.harnesses.${harness}`)["modes"] ?? {}, where);
+    onlyKeys(obj, ["execute"], where);
+    const execute = optionalText(obj, "execute", where);
+    if (execute !== null) modes[harness] = execute;
+  }
+  return modes;
 }
 
 const MINUTES = 60_000;

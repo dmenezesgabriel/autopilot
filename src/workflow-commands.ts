@@ -182,7 +182,7 @@ export async function readVersion(): Promise<string> {
 }
 
 function harnessSummary(workflow: Workflow): string {
-  const set = Object.entries(workflow.harnesses).map(([name, s]) => `${name}: model ${s.model ?? "default"}, effort ${s.effort ?? "default"}`);
+  const set = Object.entries(workflow.harnesses).map(([name, s]) => `${name}: model ${s.model ?? "default"}, effort ${s.effort ?? "default"}, execute mode ${workflow.executeModes[name] ?? "default"}`);
   return set.length === 0 ? "" : ` (${set.join("; ")})`;
 }
 

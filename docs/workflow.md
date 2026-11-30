@@ -30,7 +30,11 @@ backlog:
 harness: claude                  # which harness drives sessions; see "Harness, model, effort and command"
 harnesses:
   claude: { model: sonnet, effort: high, command: claude-agent-acp }
-plan: { follow_up: "/engineering-mode" }             # the approved plan is sent under this command
+plan:                                            # every session starts in plan mode, and ends it as follows
+  stages:
+    plan: {}                                     # the read-only stage; nothing to set
+    execute: { after: plan, send: "/engineering-mode pick the skills that fit the plan, then carry it out" }
+                                                 # switches to harnesses.<name>.modes.execute, then sends this with the plan
 rules:                           # lines stated to every session after the prompt
   - "..."
 preflight:
@@ -107,6 +111,8 @@ harnesses:                      # each harness's own settings
 ```
 
 `opencode` runs `opencode acp` (measured on 2.0.10), and its models are `provider/model` ids (`opencode/deepseek-v4.1-flash-free`; `opencode models` lists them). It differs from the other two in three ways, all measured. It has no plan-exit request: its read-only `plan` mode states the plan in its message and stops. So with `plan: { follow_up: ... }` set, the words of a plan turn that ended in `plan` mode are the plan, sent after the switch to `build` as for any other harness; without a follow-up the orchestrator is asked, as for any stop in plan mode. Its `question` tool is dismissed under ACP, so an opencode session cannot ask the orchestrator anything: tell it in the prompt to decide, not ask. And it has no background shells, so nothing waits on one. Only its free-usage limit text ("Rate limit exceeded", HTTP 429) is classified, as a limit with no reset time; how a provider error reaches the prompt reply is not yet observed, and an out-of-credit failure is not read as a limit.
+
+`modes.execute` is the harness's own name for the mode an approved plan runs in (`bypassPermissions` for claude, `bypass` for devin, `build` for opencode, which are the defaults when it is left out). The loop switches to it when it approves the plan, and then sends the execute stage's `send`, followed by the plan. `plan.stages` is the explicit form of `plan: { follow_up: ... }`, which still works and means the same `send`; giving both is an error. The stages' order is fixed and checked when the file is read: `execute` must say `after: plan`, a stage the engine does not run is refused, and `autopilot status` prints the resolved modes.
 
 `command` is the executable (default: the harness's own, found on `PATH`). A model or effort left out is the harness's own default. They are per harness because a model one harness offers is not one another does: switching harness uses that harness's settings, and never carries a model across.
 
