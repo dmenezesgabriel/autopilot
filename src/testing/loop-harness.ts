@@ -58,7 +58,11 @@ export type LiveLoop = {
   startAnother(): Promise<{ code: number | null; stderr: string }>;
   /** Runs an `autopilot` command against this repository, as an orchestrating agent would. */
   cli(...args: string[]): Promise<string>;
-  /** Runs `autopilot watch` and resolves with the first line it prints, which is what wakes an orchestrator. */
+  /**
+   * Runs `autopilot watch --from-start` and resolves with the first line it prints, which is what wakes an
+   * orchestrator. From the start, because the loop runs while `watch` starts: under load the loop journaled the
+   * question before `watch` read the journal's end, and a watch from the end then never printed it.
+   */
   firstWatchLine(timeoutMs?: number): Promise<string>;
 };
 
@@ -157,7 +161,7 @@ function liveLoop(dir: string, stateDir: string, spec: LoopCase, first: Spawned)
     },
     startAnother: () => spawnLoop(dir, stateDir, spec).done,
     cli: async (...args) => (await run(process.execPath, ["--experimental-transform-types", "--no-warnings", CLI, ...args, "--repo", dir, ...workflowArgs])).stdout,
-    firstWatchLine: (timeoutMs = 30_000) => firstLineOf(["watch", "--repo", dir, ...workflowArgs], timeoutMs),
+    firstWatchLine: (timeoutMs = 30_000) => firstLineOf(["watch", "--from-start", "--repo", dir, ...workflowArgs], timeoutMs),
     waitForEvent: async (type, timeoutMs = 30_000) => {
       const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline) {
