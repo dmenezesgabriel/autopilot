@@ -73,36 +73,63 @@ function kindOfGap(gap: Span, marks: Marks): IdleKind {
 function marksOf(events: LoopEvent[]): Marks {
   const marks: Marks = { limits: [], awaiting: [], asks: [] };
   const open = new Map<string, number>();
-  for (const event of events) {
-    const ms = atMs(event);
-    if (event.type === "rate_limited") marks.limits.push(ms);
-    else if (event.type === "awaiting_work") marks.awaiting.push(ms);
-    else if (ASKS.has(event.type)) open.set(String(event["id"]), ms);
-    else if (ANSWERED.has(event.type) && open.has(String(event["id"]))) {
-      marks.asks.push({ startMs: open.get(String(event["id"])) ?? ms, endMs: ms });
-      open.delete(String(event["id"]));
-    }
-  }
+  for (const event of events) mark(marks, open, event);
   return marks;
 }
 
+/** Records one event's mark; `open` holds each unanswered ask's start, by its id. */
+function mark(marks: Marks, open: Map<string, number>, event: LoopEvent): void {
+  const ms = atMs(event);
+  const id = String(event["id"]);
+  if (event.type === "rate_limited") {
+    marks.limits.push(ms);
+    return;
+  }
+  if (event.type === "awaiting_work") {
+    marks.awaiting.push(ms);
+    return;
+  }
+  if (ASKS.has(event.type)) {
+    open.set(id, ms);
+    return;
+  }
+  const askedMs = open.get(id);
+  if (!ANSWERED.has(event.type) || askedMs === undefined) return;
+  marks.asks.push({ startMs: askedMs, endMs: ms });
+  open.delete(id);
+}
+
+/** An iteration seen started and not yet closed, and the first preflight wait since the last one closed. */
+type WindowScan = {
+  windows: Window[];
+  current: { startMs: number; heldMs: number; events: LoopEvent[] } | null;
+  firstWaitMs: number | null;
+};
+
 /** The iterations that ended in a commit, each with its turns and the time preflight held it back before it began. */
 function windowsOf(events: LoopEvent[]): Window[] {
-  const windows: Window[] = [];
-  let current: { startMs: number; heldMs: number; events: LoopEvent[] } | null = null;
-  let firstWaitMs: number | null = null;
-  for (const event of events) {
-    if (event.type === "preflight_wait" && firstWaitMs === null) firstWaitMs = atMs(event);
-    if (event.type === "iteration_started") {
-      current = { startMs: atMs(event), heldMs: firstWaitMs === null ? 0 : atMs(event) - firstWaitMs, events: [] };
-      firstWaitMs = null;
-    } else if (current !== null && CLOSERS.has(event.type)) {
-      if (event.type === "iteration_done") windows.push({ startMs: current.startMs, endMs: atMs(event), heldMs: current.heldMs, turns: turnsOf(current.events, atMs(event)) });
-      current = null;
-      firstWaitMs = null;
-    } else current?.events.push(event);
+  const scan: WindowScan = { windows: [], current: null, firstWaitMs: null };
+  for (const event of events) scanWindow(scan, event);
+  return scan.windows;
+}
+
+function scanWindow(scan: WindowScan, event: LoopEvent): void {
+  const ms = atMs(event);
+  if (event.type === "preflight_wait" && scan.firstWaitMs === null) scan.firstWaitMs = ms;
+  if (event.type === "iteration_started") {
+    scan.current = { startMs: ms, heldMs: scan.firstWaitMs === null ? 0 : ms - scan.firstWaitMs, events: [] };
+    scan.firstWaitMs = null;
+    return;
   }
-  return windows;
+  if (scan.current === null) return;
+  if (!CLOSERS.has(event.type)) {
+    scan.current.events.push(event);
+    return;
+  }
+  const { startMs, heldMs, events } = scan.current;
+  if (event.type === "iteration_done") scan.windows.push({ startMs, endMs: ms, heldMs, turns: turnsOf(events, ms) });
+  scan.current = null;
+  scan.firstWaitMs = null;
 }
 
 /** Each turn runs from its start to the next end, or to the next start (or the iteration's end) when it has none. */

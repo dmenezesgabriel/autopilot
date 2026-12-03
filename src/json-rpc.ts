@@ -87,11 +87,13 @@ export class JsonRpcConnection {
     this.handlers.onFrame();
     if (frame.method !== undefined && frame.id !== undefined) {
       void this.answerRequest(frame.id, frame.method, frame.params);
-    } else if (frame.method !== undefined) {
-      this.handlers.onNotification(frame.method, frame.params);
-    } else if (typeof frame.id === "number") {
-      this.settle(frame.id, frame);
+      return;
     }
+    if (frame.method !== undefined) {
+      this.handlers.onNotification(frame.method, frame.params);
+      return;
+    }
+    if (typeof frame.id === "number") this.settle(frame.id, frame);
   }
 
   private async answerRequest(
@@ -115,12 +117,12 @@ export class JsonRpcConnection {
     const entry = this.pending.get(id);
     if (!entry) return;
     this.pending.delete(id);
-    if (frame.error) {
-      const { code, message, data } = frame.error;
-      entry.reject(new RpcError(code, message, data));
-    } else {
+    if (!frame.error) {
       entry.resolve(frame.result);
+      return;
     }
+    const { code, message, data } = frame.error;
+    entry.reject(new RpcError(code, message, data));
   }
 
   private failPending(): void {
