@@ -37,6 +37,24 @@ describe("OrderBook", () => {
     assert.deepEqual(opened.map((order) => order.id).sort(), [1, 2, 3, 4]);
   });
 
+  it("never shows a reader an order or a close that is not written whole", async () => {
+    const book = new OrderBook(dir);
+    // A long text widens the time a non-atomic write leaves the file part written.
+    const text = "x ".repeat(2_000_000);
+    const writes = Promise.all(Array.from({ length: 10 }, async (_, at) => {
+      const order = await book.open(text, NOW);
+      if (at % 2 === 0) await book.close(order.id, { result: "done", by: "a test" }, NOW);
+    }));
+    let writing = true;
+    const reads = (async () => {
+      while (writing) await Promise.all([book.openOrders(), book.closedOrders()]);
+    })();
+
+    await writes.finally(() => (writing = false));
+    await reads;
+    assert.equal((await book.openOrders()).length, 5);
+  });
+
   it("drops a closed order from the open ones and keeps its result", async () => {
     const book = new OrderBook(dir);
     await book.open("Fix DEF-201 first.", NOW);

@@ -1,4 +1,5 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { link, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { listDirIfPresent } from "./optional-file.ts";
 import { ensurePrivateDir } from "./private-dir.ts";
@@ -80,14 +81,22 @@ export class OrderBook {
   }
 }
 
-/** Writes a file that must not exist yet; false when it does. */
+/**
+ * Writes a file that must not exist yet; false when it does. The text is written whole under a temporary name
+ * and then linked into place: `writeFile` with `wx` creates the file before it writes it, so a session starting
+ * at that moment read the order half written and failed to parse it. `link` refuses a name that exists, as `wx` did.
+ */
 async function createOnly(path: string, text: string): Promise<boolean> {
+  const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  await writeFile(temporary, text);
   try {
-    await writeFile(path, text, { flag: "wx" });
+    await link(temporary, path);
     return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
     throw error;
+  } finally {
+    await rm(temporary, { force: true });
   }
 }
 
