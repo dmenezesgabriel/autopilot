@@ -15,7 +15,7 @@ import { systemClock } from "./clock.ts";
 import { ChainSession, type RotationStore } from "./chain-session.ts";
 import { acpApplier } from "./choice-applier.ts";
 import { buildHandlers } from "./handlers.ts";
-import { runIteration, type IterationOutcome } from "./iteration.ts";
+import { runIteration, type IterationDeps, type IterationOutcome } from "./iteration.ts";
 import { RpcError } from "./json-rpc.ts";
 import { limitProbeFor } from "./limit-probe.ts";
 import { planFollowUpOf, promptFileOf, rotationStateOf, type LoopContext } from "./loop-context.ts";
@@ -132,19 +132,7 @@ function openSession(context: LoopContext, choice: SessionChoice): Session {
     declinePlanExit: planFollowUpOf(context) !== null,
     exitPlan: choice.profile.exitPlan,
   });
-  const watcher = new BackgroundExitWatcher(
-    systemClock,
-    fileTaskOutputs,
-    (shellId, exitCode) =>
-      handlers.onSignal({ type: "background_exited", shellId, exitCode }),
-    (shellId, error) =>
-      void context.emit({
-        type: "background_watch_error",
-        shellId,
-        error: error.message,
-      }),
-    BACKGROUND_POLL_MS,
-  );
+  const watcher = backgroundWatcherOf(context, handlers);
   const agent = new AcpAgent(
     spawned.channel,
     handlers,
@@ -160,6 +148,17 @@ function openSession(context: LoopContext, choice: SessionChoice): Session {
       : null,
     askServer: choice.profile.questionsByTool ? askServerOf(context) : null,
   };
+}
+
+/** Reads the output files of background commands and feeds each exit back through the session's handlers. */
+function backgroundWatcherOf(context: LoopContext, handlers: AgentHandlers): BackgroundExitWatcher {
+  return new BackgroundExitWatcher(
+    systemClock,
+    fileTaskOutputs,
+    (shellId, exitCode) => handlers.onSignal({ type: "background_exited", shellId, exitCode }),
+    (shellId, error) => void context.emit({ type: "background_watch_error", shellId, error: error.message }),
+    BACKGROUND_POLL_MS,
+  );
 }
 
 /**
@@ -190,8 +189,18 @@ async function probeShellExits(
 async function driveSession(
   context: LoopContext,
   choice: SessionChoice,
-  { agent, ledger, probeShellExits, askServer }: Session,
+  session: Session,
 ): Promise<IterationOutcome> {
+  await startAgentSession(context, choice, session);
+  return runIteration(await iterationDepsOf(context, choice, session));
+}
+
+/** Opens the ACP session on the chosen model and effort and journals what the agent settled on. */
+async function startAgentSession(
+  context: LoopContext,
+  choice: SessionChoice,
+  { agent, askServer }: Session,
+): Promise<void> {
   await agent.initialize();
   const mcpServers = askServer === null ? [] : [await askServer.start()];
   const sessionId = await agent.newSession(context.repoRoot, mcpServers);
@@ -210,8 +219,16 @@ async function driveSession(
     model,
     effort,
   });
+}
+
+/** What the iteration engine runs on: the session's agent, the workflow's rules and orders, and the chosen profile's behavior. */
+async function iterationDepsOf(
+  context: LoopContext,
+  choice: SessionChoice,
+  { agent, ledger, probeShellExits }: Session,
+): Promise<IterationDeps> {
   const walk = chainSessionOf(context, choice, agent);
-  return runIteration({
+  return {
     agent,
     ledger,
     git: context.git,
@@ -236,7 +253,7 @@ async function driveSession(
       context.engine.yieldReason({ type: "rate_limited", wakeAt }),
     rotateOnLimit: async (limit, now) => (await walk?.onLimit(limit, now)) ?? null,
     probePreferred: async (now) => (await walk?.probePreferred(now)) ?? null,
-  });
+  };
 }
 
 /**
