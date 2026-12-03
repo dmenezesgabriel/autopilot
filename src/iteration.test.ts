@@ -592,6 +592,26 @@ describe("runIteration silence watch", () => {
     assert.deepEqual(outcome, { kind: "halted", reason: "cancelled" });
   });
 
+  it("gives up a session that ignores the cancel as crashed, cancelling it once rather than every minute", async () => {
+    // Measured 2026-12-01: opencode sent nothing after a prompt for 5.5 hours, ignored 155 cancels (one a minute),
+    // and the loop then retried the same dead session; a fresh session is what the orchestrator expected.
+    const { deps, agent, clock, events } = build(() => [
+      () => {
+        clock.advance(TIMING.cancelAfterSilenceMs + 1);
+        clock.tickAll();
+        clock.advance(TIMING.watchEveryMs);
+        clock.tickAll();
+        return new Promise<StopReason>(() => {});
+      },
+    ]);
+
+    const outcome = await runIteration(deps);
+
+    assert.deepEqual(outcome, { kind: "crashed" });
+    assert.equal(agent.cancelCount, 1);
+    assert.equal(events.filter((e) => e.type === "hung_cancelled").length, 1);
+  });
+
   it("starts the silence clock with the turn, not with the last frame of an earlier one", async () => {
     const { deps, agent, clock } = build((parts) => [
       () => {

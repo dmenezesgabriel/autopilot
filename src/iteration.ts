@@ -96,6 +96,7 @@ export type IterationTiming = {
   /** How often a limit wait asks the probe whether the account is usable again. */
   limitProbeMs: number;
   limitMarginMs: number;
+  /** How often silence is checked; a turn still open one check after its cancel is given up as crashed. */
   watchEveryMs: number;
 };
 
@@ -431,8 +432,24 @@ async function runTurn(
   await deps.emit({ type: "turn_started" });
   // The silence clock starts with the turn, not with the last frame of an earlier one.
   deps.ledger.lastFrameAtMs = deps.clock.now();
-  const watchSilence = silenceWatcher(deps);
+  let abandon = (): void => {};
+  const abandoned = new Promise<TurnEnd>((resolve) => {
+    abandon = () => resolve({ kind: "crashed" });
+  });
+  const watchSilence = silenceWatcher(deps, abandon);
   const stopWatching = deps.clock.every(deps.timing.watchEveryMs, watchSilence);
+  try {
+    return await Promise.race([promptEnd(deps, blocks), abandoned]);
+  } finally {
+    stopWatching();
+  }
+}
+
+/** How the agent itself ended the turn: its stop reason, its error, or a channel that closed under it. */
+async function promptEnd(
+  deps: IterationDeps,
+  blocks: PromptBlock[],
+): Promise<TurnEnd> {
   try {
     return { kind: "stopped", reason: await deps.agent.prompt(blocks) };
   } catch (error) {
@@ -444,8 +461,6 @@ async function runTurn(
     }
     if (error instanceof ChannelClosedError) return { kind: "crashed" };
     throw error;
-  } finally {
-    stopWatching();
   }
 }
 
@@ -454,26 +469,35 @@ async function runTurn(
  * cancels only after silence nothing legitimate produces: Claude Code bounds a
  * foreground command with its Bash timeout and moves longer work to a
  * background task, so a working agent keeps producing frames.
+ *
+ * The cancel is sent once. A turn still open at the next tick is given up
+ * through `abandon`, which ends it as crashed so that the next iteration opens
+ * a fresh session. A live agent answers a cancel within a second, even with a
+ * shell running (measured 2026-12-03: opencode 2.0.10 in 0.16s,
+ * claude-agent-acp in 0.61s, devin in 0.01s), so a tick of silence after it is
+ * a dead session. Once (2026-12-01) opencode sent nothing for 5.5 hours and
+ * ignored a cancel a minute for 2.5 of them while its process stayed alive, so
+ * no channel ever closed to end the turn.
  */
-function silenceWatcher(deps: IterationDeps): () => void {
+function silenceWatcher(deps: IterationDeps, abandon: () => void): () => void {
   const { ledger, clock, timing } = deps;
   let reportedFor = -1;
+  let cancelled = false;
   return () => {
+    if (cancelled) return abandon();
     const silentMs = clock.now() - ledger.lastFrameAtMs;
     if (silentMs >= timing.cancelAfterSilenceMs) {
+      cancelled = true;
       void deps.emit({ type: "hung_cancelled", silentMs });
-      deps.agent.cancel();
-    } else if (
-      silentMs >= timing.possiblyHungAfterMs &&
-      reportedFor !== ledger.lastFrameAtMs
-    ) {
-      reportedFor = ledger.lastFrameAtMs;
-      void deps.emit({
-        type: "possibly_hung",
-        silentMs,
-        running: ledger.runningCommands(),
-      });
+      return deps.agent.cancel();
     }
+    if (silentMs < timing.possiblyHungAfterMs || reportedFor === ledger.lastFrameAtMs) return;
+    reportedFor = ledger.lastFrameAtMs;
+    void deps.emit({
+      type: "possibly_hung",
+      silentMs,
+      running: ledger.runningCommands(),
+    });
   };
 }
 

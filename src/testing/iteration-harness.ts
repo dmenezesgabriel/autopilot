@@ -18,7 +18,7 @@ export const TIMING: IterationTiming = {
   watchEveryMs: 60_000,
 };
 
-export function build(turnsFor: (parts: Parts) => Array<() => StopReason>) {
+export function build(turnsFor: (parts: Parts) => Array<() => StopReason | Promise<StopReason>>) {
   const ledger = new ActivityLedger();
   const clock = new FakeClock();
   const git = new FakeGit();
