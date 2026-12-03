@@ -1,5 +1,6 @@
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { listDirIfPresent } from "./optional-file.ts";
 import { ensurePrivateDir } from "./private-dir.ts";
 
 /**
@@ -69,7 +70,7 @@ export class OrderBook {
   }
 
   private async numbers(pattern: RegExp): Promise<number[]> {
-    const names = await readdir(this.dir).catch(() => [] as string[]);
+    const names = await listDirIfPresent(this.dir);
     const ids = names.flatMap((name) => pattern.exec(name)?.slice(1, 2) ?? []);
     return ids.map(Number).sort((a, b) => a - b);
   }

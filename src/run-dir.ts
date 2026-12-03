@@ -3,6 +3,7 @@ import { parseRotationFile, type RotationState } from "./rotation.ts";
 import type { JournalEvent } from "./journal-summary.ts";
 import type { Answer } from "./mailbox.ts";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readTextIfPresent } from "./optional-file.ts";
 import { ensurePrivateDir } from "./private-dir.ts";
 import { join } from "node:path";
 
@@ -26,9 +27,7 @@ export class RunDir {
 
   /** Every event the loop journaled, oldest first; a line that is not JSON is skipped. */
   async readEvents(): Promise<JournalEvent[]> {
-    const text = await readFile(join(this.path, "events.jsonl"), "utf8").catch(
-      () => "",
-    );
+    const text = (await readTextIfPresent(join(this.path, "events.jsonl"))) ?? "";
     return text.split("\n").flatMap(parseEventLine);
   }
 
@@ -45,7 +44,7 @@ export class RunDir {
 
   /** The recorded choice, null before any was written; a file that is not a choice is refused with its path. */
   async readChoice(): Promise<ChoiceOverride | null> {
-    const text = await readFile(this.choicePath(), "utf8").catch(() => null);
+    const text = await readTextIfPresent(this.choicePath());
     return text === null ? null : parseChoiceFile(text, this.choicePath());
   }
 
@@ -72,7 +71,7 @@ export class RunDir {
   /** The recorded rotation state, empty before any was written; a file that is not one is refused with its path. */
   async readRotation(): Promise<RotationState> {
     const path = join(this.path, "rotation.json");
-    const text = await readFile(path, "utf8").catch(() => null);
+    const text = await readTextIfPresent(path);
     return text === null ? { limited: {} } : parseRotationFile(text, path);
   }
 
@@ -114,9 +113,7 @@ export class RunDir {
   }
 
   async lockHolder(): Promise<number | null> {
-    const text = await readFile(join(this.path, "loop.pid"), "utf8").catch(
-      () => "",
-    );
+    const text = (await readTextIfPresent(join(this.path, "loop.pid"))) ?? "";
     const pid = Number(text.trim());
     return Number.isInteger(pid) && pid > 0 ? pid : null;
   }

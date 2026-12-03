@@ -1,4 +1,5 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
+import { readTextIfPresent } from "./optional-file.ts";
 import { readRange, sizeOf } from "./watch.ts";
 
 export type WaitOptions = {
@@ -47,7 +48,7 @@ function scanComplete(text: string, from: number, wanted: (line: string) => bool
 
 /** The offset saved by the last call, or null when there is none (or it is not a number). */
 export async function readWaitCursor(path: string): Promise<number | null> {
-  const text = await readFile(path, "utf8").catch(() => null);
+  const text = await readTextIfPresent(path);
   const offset = text === null ? Number.NaN : Number(text.trim());
   return Number.isInteger(offset) && offset >= 0 ? offset : null;
 }

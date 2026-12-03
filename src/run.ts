@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { systemClock } from "./clock.ts";
 import { AGENT_NAMES, DEFAULT_AGENT, profileFor } from "./agents/index.ts";
@@ -13,6 +12,7 @@ import { readNextRow, type BacklogPorts } from "./backlog-source.ts";
 import { captureFirstLine, checkCommand, runCommand } from "./command-runner.ts";
 import { requiredValue } from "./flags.ts";
 import { GitCli } from "./git-probe.ts";
+import { readTextIfPresent } from "./optional-file.ts";
 import { DEFAULT_TIMING, DirectoryMailboxFiles, Mailbox, nextAskNumber } from "./mailbox.ts";
 import { planFollowUpOf, rotationStateOf, type LoopContext } from "./loop-context.ts";
 import { pickInChain } from "./rotation.ts";
@@ -102,11 +102,7 @@ export function overrideFromFlags(
 }
 
 const backlogPorts: BacklogPorts = {
-  readText: (path) =>
-    readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return null;
-      throw error;
-    }),
+  readText: readTextIfPresent,
   firstLine: captureFirstLine,
 };
 

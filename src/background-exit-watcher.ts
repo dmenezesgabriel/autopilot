@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readTextIfPresent } from "./optional-file.ts";
 import type { Clock } from "./clock.ts";
 
 export interface TaskOutputReader {
@@ -6,15 +6,9 @@ export interface TaskOutputReader {
   read(path: string): Promise<string | null>;
 }
 
-const MISSING_FILE = "ENOENT";
-
 /** A missing file is a task that has written nothing yet; an unreadable one is an error the caller must hear about. */
 export const fileTaskOutputs: TaskOutputReader = {
-  read: (path) =>
-    readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
-      if (error.code === MISSING_FILE) return null;
-      throw error;
-    }),
+  read: readTextIfPresent,
 };
 
 // Claude Code appends one of these lines to a background task's output file

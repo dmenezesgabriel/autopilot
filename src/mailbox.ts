@@ -1,5 +1,6 @@
 import type { LoopEvent } from "./event-registry.ts";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
+import { readTextIfPresent } from "./optional-file.ts";
 import { ensurePrivateDir } from "./private-dir.ts";
 import { join } from "node:path";
 import type { Clock } from "./clock.ts";
@@ -159,13 +160,12 @@ export class DirectoryMailboxFiles implements MailboxFiles {
   }
 
   async readAnswer(id: string): Promise<AnswerFile | null> {
+    const text = await readTextIfPresent(join(this.dir, "answers", `${id}.json`));
+    if (text === null) return null;
     try {
-      const text = await readFile(
-        join(this.dir, "answers", `${id}.json`),
-        "utf8",
-      );
       return JSON.parse(text) as AnswerFile;
     } catch {
+      // `autopilot answer` writes the file in place, so a poll can read it half written; the next poll reads it whole.
       return null;
     }
   }
