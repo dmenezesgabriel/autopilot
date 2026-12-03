@@ -10,9 +10,19 @@ import { OrderBook, type CloseOutcome } from "./orders.ts";
 export async function orderCommand(runDir: string, args: string[]): Promise<string> {
   const book = new OrderBook(runDir);
   if (args[0] === "close") return closeByOrchestrator(book, args.slice(1));
+  return `opened order ${(await book.open(orderText(args), new Date())).id}`;
+}
+
+/**
+ * The order's text, refusing a flag or a lone word: `--help` and `list` typed to read the usage each became an
+ * order that every later session would have been given.
+ */
+function orderText(args: string[]): string {
   const text = args.join(" ").trim();
-  if (text === "") throw new Error(`autopilot order takes the order's text, or close <number> [--why <evidence>]; got ${JSON.stringify(args)}`);
-  return `opened order ${(await book.open(text, new Date())).id}`;
+  if (text.startsWith("-") || !/\s/.test(text)) {
+    throw new Error(`autopilot order takes the order's text as a sentence, or close <number> [--why <evidence>]; \`autopilot orders\` lists them; got ${JSON.stringify(args)}`);
+  }
+  return text;
 }
 
 async function closeByOrchestrator(book: OrderBook, args: string[]): Promise<string> {
