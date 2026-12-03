@@ -49,7 +49,7 @@ export async function checkCommand(command: string | string[], event: LoopEvent,
   const exit = await runForEvent(command, event, timeoutMs, context);
   if (exit.code === 0) return null;
   if (exit.code !== 1) throw new Error(failure(exit.program, exit.code, exit.signal, exit.stderr));
-  const findings = Buffer.concat(exit.stdout).toString("utf8").trim().slice(-FINDINGS_CHARS);
+  const findings = textOf(exit.stdout).trim().slice(-FINDINGS_CHARS);
   return findings === "" ? "the check exited 1 and printed nothing" : findings;
 }
 
@@ -84,9 +84,14 @@ function runForEvent(command: string | string[], event: LoopEvent, timeoutMs: nu
   });
 }
 
+/** What a command printed on one stream, as text. */
+function textOf(chunks: Buffer[]): string {
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 function failure(program: string, code: number | null, signal: NodeJS.Signals | null, stderr: Buffer[]): string {
   const how = signal === null ? `exit ${String(code)}` : `signal ${signal}`;
-  const tail = Buffer.concat(stderr).toString("utf8").trim().slice(-200);
+  const tail = textOf(stderr).trim().slice(-200);
   return `${program} ended with ${how}${tail === "" ? "" : `: ${tail}`}`;
 }
 
@@ -114,7 +119,7 @@ export function captureFirstLine(command: string | string[], repoRoot: string, t
       clearTimeout(timer);
       if (timedOut) return reject(new Error(timedOutMessage(program as string, timeoutMs)));
       if (code !== 0) return reject(new Error(failure(program as string, code, signal, err)));
-      const first = Buffer.concat(out).toString("utf8").split("\n")[0]?.trim() ?? "";
+      const first = textOf(out).split("\n")[0]?.trim() ?? "";
       resolve(first === "" ? null : first);
     });
   });

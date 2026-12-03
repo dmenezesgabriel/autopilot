@@ -217,12 +217,14 @@ function unknownCommand(argv: string[]): Error {
 }
 
 async function use({ context, argv }: CtlInvocation): Promise<string> {
+  const { runDir } = context;
   if (argv[1] !== "--reset") {
-    await context.runDir.writeChoice(useArguments(argv.slice(1)));
+    await runDir.writeChoice(useArguments(argv.slice(1)));
     return (await nextSessionLines(context)).join("\n");
   }
-  const had = (await context.runDir.readChoice().catch(() => ({}))) !== null;
-  await context.runDir.clearChoice();
+  // A choice file that does not read is still one to remove.
+  const had = (await runDir.readChoice().catch(() => ({}))) !== null;
+  await runDir.clearChoice();
   return [had ? "override removed" : "no override was set", ...(await nextSessionLines(context))].join("\n");
 }
 

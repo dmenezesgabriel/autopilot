@@ -4,7 +4,7 @@ import { relative, resolve } from "node:path";
 import { runDirFor, runDirOf, splitRepo } from "./ctl.ts";
 import { describeChoice } from "./agent-choice.ts";
 import { describeNextSession } from "./next-session.ts";
-import { EVENTS, EVENT_NAMES, type LoopEvent } from "./event-registry.ts";
+import { EVENTS, EVENT_NAMES, type EventSpec, type LoopEvent } from "./event-registry.ts";
 import { requiredValue } from "./flags.ts";
 import { describeGuide } from "./guide.ts";
 import { isIgnoredByGit } from "./git-probe.ts";
@@ -64,7 +64,11 @@ function describeWorkflow(workflow: Workflow): string[] {
 /** `autopilot events`: every event a handler can name, with the fields its `when` can read. */
 export function events(args: string[]): string {
   if (args.includes("--json")) return JSON.stringify(EVENTS, null, 2);
-  return EVENT_NAMES.map((name) => `${name.padEnd(26)}${EVENTS[name].kind.padEnd(10)}${EVENTS[name].fields.join(", ").padEnd(52)}${EVENTS[name].means}`).join("\n");
+  return EVENT_NAMES.map((name) => eventLine(name, EVENTS[name])).join("\n");
+}
+
+function eventLine(name: string, spec: EventSpec): string {
+  return `${name.padEnd(26)}${spec.kind.padEnd(10)}${spec.fields.join(", ").padEnd(52)}${spec.means}`;
 }
 
 /** `autopilot init`: writes a starter autopilot.yaml; an existing one is never overwritten without `--force`. */
