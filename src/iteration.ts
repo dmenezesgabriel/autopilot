@@ -14,6 +14,7 @@ import { ChannelClosedError, RpcError } from "./json-rpc.ts";
 import type { LimitProbe } from "./limit-probe.ts";
 import type { LoopEvent } from "./mailbox.ts";
 import type { AgentError, RateLimitVerdict } from "./rate-limit.ts";
+import type { IterationTiming } from "./iteration-timing.ts";
 
 /** The live agent session an iteration drives; `AcpAgent` satisfies it after `newSession`. */
 export interface AgentSession {
@@ -82,23 +83,6 @@ export type LimitResponse =
   | ({ kind: "switched"; wakeAt: string } & ModelSwitch)
   /** End the iteration; the next session starts on the chain's next element. */
   | { kind: "yield"; wakeAt: string; reason: string };
-
-export type IterationTiming = {
-  /** Silence, in every frame, after which the orchestrator is told. */
-  possiblyHungAfterMs: number;
-  /** Silence after which the turn is cancelled, because nothing has ever been this quiet while working. */
-  cancelAfterSilenceMs: number;
-  /** How long a background command may outlive the turn that started it. */
-  backgroundCeilingMs: number;
-  /** How often the process table is asked whether a reported-running shell still has a process. */
-  backgroundLivenessProbeMs: number;
-  limitPollMs: number;
-  /** How often a limit wait asks the probe whether the account is usable again. */
-  limitProbeMs: number;
-  limitMarginMs: number;
-  /** How often silence is checked; a turn still open one check after its cancel is given up as crashed. */
-  watchEveryMs: number;
-};
 
 export type IterationOutcome =
   | { kind: "done"; head: string }

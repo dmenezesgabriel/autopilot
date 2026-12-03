@@ -1,11 +1,13 @@
 import { execFile } from "node:child_process";
-import type { LimitProbeKind } from "./workflow.ts";
 
 /**
  * Whether the account the agent runs on can take a request again, asked without spending a token.
  * `null` means the probe cannot tell (the tool is missing, failed or printed something unexpected),
  * and the loop then waits for the agent's own reset time as it did before there was a probe.
  */
+/** How a workflow names the probe it wants: `cam` asks the cam CLI, `none` waits for the agent's reset time. */
+export type LimitProbeKind = "cam" | "none";
+
 export interface LimitProbe {
   usable(): Promise<boolean | null>;
 }

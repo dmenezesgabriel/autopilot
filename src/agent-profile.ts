@@ -1,5 +1,5 @@
 import type { AgentDialect } from "./agent-dialect.ts";
-import type { IterationTiming } from "./iteration.ts";
+import type { IterationTiming } from "./iteration-timing.ts";
 import type { AgentError, RateLimitVerdict } from "./rate-limit.ts";
 
 /** The permission options an agent offers when it asks to leave plan mode. */

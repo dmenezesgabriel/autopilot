@@ -8,12 +8,12 @@ import type { FallbackChain } from "./rotation.ts";
 import { parseHandlers, type Handler } from "./workflow-handlers.ts";
 import { readYaml } from "./yaml-reader.ts";
 import { parsePlanStages } from "./plan-stages.ts";
+import type { LimitProbeKind } from "./limit-probe.ts";
 
 /** A process a finished session leaves behind: its command line matches `match` and, when given, `alsoMatch` too. */
 export type LeftoverRule = { match: RegExp; alsoMatch: RegExp | null };
 
 /** Which source tells the loop whether the live account can take a request again after a rejection. */
-export type LimitProbeKind = "cam" | "none";
 
 /**
  * Everything a repository decides about its loop. The engine is the same for every repository; this is
