@@ -23,7 +23,8 @@ import { liveArgvOf, nodeProcfs } from "./proc-tree.ts";
 import { spawnAcpAgent, type SpawnedAgent } from "./spawn-agent.ts";
 import { askOrchestratorTool } from "./ask-tool.ts";
 import { McpToolServer } from "./mcp-http-server.ts";
-import { OrderBook, ordersPrompt, type Order } from "./orders.ts";
+import { openOrdersOf } from "./loop-orders.ts";
+import { ordersPrompt, type Order } from "./orders.ts";
 
 const BACKGROUND_POLL_MS = 10_000;
 
@@ -238,7 +239,7 @@ async function iterationDepsOf(
     openingPrompt: await openingPrompt(
       promptFileOf(context),
       context.workflow.rules,
-      await new OrderBook(context.runDir.path).openOrders(),
+      await openOrdersOf(context),
     ),
     planFollowUp: planFollowUpOf(context),
     planEndsWithTurn: choice.profile.exitPlan === null,

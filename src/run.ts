@@ -31,7 +31,7 @@ import { isEntryPoint } from "./entry-point.ts";
 import { DEFAULT_WORKFLOW_FILE, loadWorkflow } from "./workflow.ts";
 import { WorkflowEngine } from "./workflow-engine.ts";
 import { WorkflowMailboxFiles } from "./workflow-hook.ts";
-import { OrderBook, ORDER_TRAILER, ordersDone } from "./orders.ts";
+import { closeDoneOrders } from "./loop-orders.ts";
 
 const MINUTE = 60_000;
 
@@ -172,19 +172,6 @@ async function runLoop(
       await context.emit({ type: "loop_halted", reason: verdict.reason });
       return 1;
     }
-  }
-}
-
-/**
- * Closes each open order that a commit of the iteration names in its `Order-Done` trailer, and journals the
- * close. Any outcome counts, since a yielded or stalled iteration may still have committed the work.
- */
-async function closeDoneOrders(context: LoopContext, from: string): Promise<void> {
-  const trailers = await context.git.trailerValues(from, await context.git.head(), ORDER_TRAILER);
-  const book = new OrderBook(context.runDir.path);
-  for (const { id, commit } of ordersDone(trailers)) {
-    const outcome = await book.close(id, { result: `commit ${commit}`, by: "the worker" }, new Date());
-    if (outcome === "closed") await context.emit({ type: "order_closed", id, commit });
   }
 }
 

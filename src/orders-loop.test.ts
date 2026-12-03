@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -44,6 +44,39 @@ describe("orders in a running loop", () => {
     const second = await result.state("prompts-2.log");
     assert.match(second, /- 2: Name the files you read\./);
     assert.doesNotMatch(second, /- 1: Fix DEF-201/);
+    assert.equal(result.exitCode, 0);
+  });
+});
+
+describe("orders the loop cannot use", () => {
+  it("journals a trailer that names no order instead of dropping it, and goes on", async () => {
+    const result = await runLoop({
+      workflow: "",
+      beforeStart: async (dir) => void (await autopilot(dir, "order", "Fix DEF-201 first.")),
+      sessions: [{ plan: "Ship R-1.", work: `${shipRow("R-1", null, "ship R-1")}; git ${GIT_AUTHOR} commit -q --amend -m "ship R-1" -m "Order-Done: 7"` }],
+    });
+    results.push(result);
+
+    const unknown = result.events.find((event) => event["type"] === "order_trailer_unknown");
+    assert.equal(unknown?.["id"], 7);
+    assert.match(String(unknown?.["commit"]), /^[0-9a-f]{40}$/);
+    assert.equal(result.events.some((event) => event["type"] === "order_closed"), false);
+    assert.equal(result.exitCode, 0);
+  });
+
+  it("journals orders it cannot read and runs the session without them, instead of crashing", async () => {
+    const result = await runLoop({
+      workflow: "",
+      beforeStart: async (dir) => void (await mkdir(join(dir, ".run", "orders", "1.json"), { recursive: true })),
+      sessions: [{ plan: "Ship R-1.", work: `${shipRow("R-1", null, "ship R-1")}; git ${GIT_AUTHOR} commit -q --amend -m "ship R-1" -m "Order-Done: 1"` }],
+    });
+    results.push(result);
+
+    const unreadable = result.events.filter((event) => event["type"] === "orders_unreadable");
+    assert.ok(unreadable.length >= 1);
+    assert.match(String(unreadable[0]?.["error"]), /EISDIR/);
+    assert.doesNotMatch(await result.state("prompts-1.log"), /Open orders from the orchestrator/);
+    assert.deepEqual(result.commits, ["ship R-1"]);
     assert.equal(result.exitCode, 0);
   });
 });
