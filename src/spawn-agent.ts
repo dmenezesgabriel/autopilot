@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessByStdio } from "node:child_process";
+import type { Readable, Writable } from "node:stream";
 import { appendFile } from "node:fs/promises";
 import { PRIVATE_FILE_MODE } from "./private-dir.ts";
 import { createInterface } from "node:readline";
@@ -37,17 +38,33 @@ export function spawnAcpAgent(
     env: { ...process.env, ...launchEnv },
     stdio: ["pipe", "pipe", "ignore"],
   });
-  const record = (dir: "in" | "out", line: string): void => {
+  const closed = new Promise<void>((resolve) =>
+    child.once("close", () => resolve()),
+  );
+  const channel = recordedChannel(child, closed, transcriptRecorder(transcriptPath));
+  return { channel, pid: child.pid, stop: () => stopChild(child, closed) };
+}
+
+type Direction = "in" | "out";
+
+/** Appends each line, with its direction and time, to the transcript; a lost transcript line never stops the agent. */
+function transcriptRecorder(transcriptPath: string): (dir: Direction, line: string) => void {
+  return (dir, line) => {
     void appendFile(
       transcriptPath,
       `${JSON.stringify({ at: Date.now(), dir, line })}\n`,
       { mode: PRIVATE_FILE_MODE },
     );
   };
-  const closed = new Promise<void>((resolve) =>
-    child.once("close", () => resolve()),
-  );
-  const channel: LineChannel = {
+}
+
+/** The child's stdio as a line channel, every line recorded on its way through. */
+function recordedChannel(
+  child: ChildProcessByStdio<Writable, Readable, null>,
+  closed: Promise<void>,
+  record: (dir: Direction, line: string) => void,
+): LineChannel {
+  return {
     send: (line) => {
       record("out", line);
       child.stdin.write(`${line}\n`);
@@ -62,7 +79,6 @@ export function spawnAcpAgent(
       void closed.then(listener);
     },
   };
-  return { channel, pid: child.pid, stop: () => stopChild(child, closed) };
 }
 
 async function stopChild(

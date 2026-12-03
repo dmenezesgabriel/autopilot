@@ -64,6 +64,14 @@ describe("runCommand", () => {
 });
 
 describe("captureFirstLine", () => {
+  it("refuses an empty command list, naming it, instead of spawning nothing", async () => {
+    await assert.rejects(captureFirstLine([], dir, 10_000), /a command needs a program to run, got \[\]/);
+  });
+
+  it("gives a command that reads its stdin an empty one, so it ends instead of waiting", async () => {
+    assert.equal(await captureFirstLine("cat; echo done", dir, 10_000), "done");
+  });
+
   it("returns the first line the command printed, trimmed", async () => {
     assert.equal(await captureFirstLine('printf "  TASK-7  \\nTASK-8\\n"', dir, 10_000), "TASK-7");
   });

@@ -31,8 +31,13 @@ type Exit = { program: string; code: number | null; signal: NodeJS.Signals | nul
  * AUTOPILOT_REPO and AUTOPILOT_RUN_DIR beside it. Rejects on a non-zero exit, a spawn failure or the timeout.
  */
 export async function runCommand(command: string | string[], event: LoopEvent, timeoutMs: number, context: RunContext): Promise<void> {
-  const exit = await runForEvent(command, event, timeoutMs, context);
+  zeroExitOf(await runForEvent(command, event, timeoutMs, context));
+}
+
+/** The exit when it is 0; any other ends in an error naming the program, its status and the end of its stderr. */
+function zeroExitOf(exit: Exit): Exit {
   if (exit.code !== 0) throw new Error(failure(exit.program, exit.code, exit.signal, exit.stderr));
+  return exit;
 }
 
 /** The most of a check's findings the journal keeps: their end, where a report's summary and path go. */
@@ -53,14 +58,34 @@ export async function checkCommand(command: string | string[], event: LoopEvent,
   return findings === "" ? "the check exited 1 and printed nothing" : findings;
 }
 
-/** Spawns the command with the event and resolves with how it ended; rejects on a spawn failure or the timeout. */
+/** Runs the command with the event on its stdin and in its environment, and resolves with how it ended. */
 function runForEvent(command: string | string[], event: LoopEvent, timeoutMs: number, context: RunContext): Promise<Exit> {
   const json = JSON.stringify(event);
-  const [program, ...args] = typeof command === "string" ? ["sh", "-c", command] : command;
+  const env = { AUTOPILOT_EVENT: json, AUTOPILOT_EVENT_TYPE: event.type, AUTOPILOT_REPO: context.repoRoot, AUTOPILOT_RUN_DIR: context.runDir };
+  return runToExit(command, { cwd: context.repoRoot, env, stdin: json }, timeoutMs);
+}
+
+/** Where a command runs, what it gets beside the loop's own environment, and what it reads on stdin (none: an empty stdin). */
+type Launch = { cwd: string; env?: Record<string, string>; stdin?: string };
+
+/** A list runs without a shell; a string runs under `sh -c`. */
+function argvOf(command: string | string[]): [string, string[]] {
+  if (typeof command === "string") return ["sh", ["-c", command]];
+  const [program, ...args] = command;
+  if (program === undefined) throw new Error(`a command needs a program to run, got ${JSON.stringify(command)}`);
+  return [program, args];
+}
+
+/**
+ * Spawns the command in a process group of its own and resolves with how it ended; rejects on a spawn
+ * failure or the timeout, which kills the whole group.
+ */
+function runToExit(command: string | string[], launch: Launch, timeoutMs: number): Promise<Exit> {
+  const [program, args] = argvOf(command);
   return new Promise((resolve, reject) => {
-    const child = spawn(program as string, args, {
-      cwd: context.repoRoot,
-      env: { ...process.env, AUTOPILOT_EVENT: json, AUTOPILOT_EVENT_TYPE: event.type, AUTOPILOT_REPO: context.repoRoot, AUTOPILOT_RUN_DIR: context.runDir },
+    const child = spawn(program, args, {
+      cwd: launch.cwd,
+      env: { ...process.env, ...launch.env },
       stdio: ["pipe", "pipe", "pipe"],
       detached: true,
     });
@@ -74,9 +99,10 @@ function runForEvent(command: string | string[], event: LoopEvent, timeoutMs: nu
       killGroup(child);
     }, timeoutMs);
     child.on("error", (error) => settle(() => reject(new Error(`could not start ${program}: ${error.message}`))));
-    child.on("close", (code, signal) => settle(() => (timedOut ? reject(new Error(timedOutMessage(program as string, timeoutMs))) : resolve({ program: program as string, code, signal, stdout, stderr }))));
+    child.on("close", (code, signal) => settle(() => (timedOut ? reject(new Error(timedOutMessage(program, timeoutMs))) : resolve({ program, code, signal, stdout, stderr }))));
+    // A command that never reads its stdin closes the pipe early; that is its choice, not a failure.
     child.stdin.on("error", () => undefined);
-    child.stdin.end(json);
+    child.stdin.end(launch.stdin ?? "");
     function settle(done: () => void): void {
       clearTimeout(timer);
       done();
@@ -101,26 +127,8 @@ function failure(program: string, code: number | null, signal: NodeJS.Signals | 
  * is an error naming its status, never an empty answer: reading a broken command as "no work left"
  * would end the loop quietly.
  */
-export function captureFirstLine(command: string | string[], repoRoot: string, timeoutMs: number): Promise<string | null> {
-  const [program, ...args] = typeof command === "string" ? ["sh", "-c", command] : command;
-  return new Promise((resolve, reject) => {
-    const child = spawn(program as string, args, { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"], detached: true });
-    let timedOut = false;
-    const out: Buffer[] = [];
-    const err: Buffer[] = [];
-    child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
-    const timer = setTimeout(() => {
-      timedOut = true;
-      killGroup(child);
-    }, timeoutMs);
-    child.on("error", (error) => (clearTimeout(timer), reject(new Error(`could not start ${program}: ${error.message}`))));
-    child.on("close", (code, signal) => {
-      clearTimeout(timer);
-      if (timedOut) return reject(new Error(timedOutMessage(program as string, timeoutMs)));
-      if (code !== 0) return reject(new Error(failure(program as string, code, signal, err)));
-      const first = textOf(out).split("\n")[0]?.trim() ?? "";
-      resolve(first === "" ? null : first);
-    });
-  });
+export async function captureFirstLine(command: string | string[], repoRoot: string, timeoutMs: number): Promise<string | null> {
+  const exit = zeroExitOf(await runToExit(command, { cwd: repoRoot }, timeoutMs));
+  const first = textOf(exit.stdout).split("\n")[0]?.trim() ?? "";
+  return first === "" ? null : first;
 }

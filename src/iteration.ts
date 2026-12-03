@@ -1,5 +1,5 @@
 import type { LoopEvent } from "./event-registry.ts";
-import type { ActivityLedger } from "./activity-ledger.ts";
+import type { ActivityLedger, FinishedShell } from "./activity-ledger.ts";
 import type { Clock } from "./clock.ts";
 import {
   decide,
@@ -8,6 +8,7 @@ import {
   type ReplyReason,
   type StopReason,
   type TurnEnd,
+  type World,
 } from "./decide.ts";
 import type { PromptBlock } from "./acp-agent.ts";
 import type { AgentChoice } from "./agent-choice.ts";
@@ -123,8 +124,7 @@ export async function runIteration(
   ledger.mode = PLAN_MODE;
   const headBefore = await git.head();
   let prompt = deps.openingPrompt;
-  let replyRounds = 0;
-  let errorRetries = 0;
+  let rounds: Rounds = { replyRounds: 0, errorRetries: 0 };
   for (;;) {
     const gone = await probeUp(deps);
     if (gone !== null) return gone;
@@ -132,18 +132,7 @@ export async function runIteration(
     const head = await git.head();
     const limit = limitOf(deps, end);
     if (limit === null) adoptPlanSaid(deps, end);
-    const decision = decide(end, {
-      mode: ledger.mode,
-      working: ledger.isWorking(),
-      unreportedExit: ledger.hasUnreportedExit(),
-      commitsMade: head !== headBefore,
-      clean: await git.isClean(),
-      replyRounds,
-      errorRetries,
-      limit,
-      planDeclined: ledger.planDeclined,
-      canProbe: deps.limitProbe !== null,
-    });
+    const decision = decide(end, await worldOf(deps, { limit, commitsMade: head !== headBefore, rounds }));
     await deps.emit({
       type: "turn_ended",
       end: describeEnd(end),
@@ -153,12 +142,41 @@ export async function runIteration(
     // fallback consult goes here, once, ahead of whichever the decision is.
     // A turn that crashed has no session left to move: `decide` already chose to crash.
     const chained = limit === null || end.kind === "crashed" ? null : await consultChain(deps, limit);
-    if (decision.do === "ask_reply") replyRounds += 1;
-    errorRetries = decision.do === "retry" ? errorRetries + 1 : 0;
+    rounds = roundsAfter(rounds, decision);
     const next = chained ?? (await act(deps, decision, head));
     if ("outcome" in next) return next.outcome;
     prompt = next.prompt;
   }
+}
+
+/** How many times this iteration has asked the agent for a reply, and how many errors in a row it has retried. */
+type Rounds = { replyRounds: number; errorRetries: number };
+
+/** A reply round counts for the whole iteration; an error retry streak ends at the first turn that is not retried. */
+function roundsAfter(rounds: Rounds, decision: Decision): Rounds {
+  return {
+    replyRounds: rounds.replyRounds + (decision.do === "ask_reply" ? 1 : 0),
+    errorRetries: decision.do === "retry" ? rounds.errorRetries + 1 : 0,
+  };
+}
+
+/** What {@link decide} sees after a turn: the ledger's reading of the agent, the repository's state, and this iteration's counts. */
+async function worldOf(
+  deps: IterationDeps,
+  turn: { limit: RateLimitVerdict | null; commitsMade: boolean; rounds: Rounds },
+): Promise<World> {
+  const { ledger } = deps;
+  return {
+    mode: ledger.mode,
+    working: ledger.isWorking(),
+    unreportedExit: ledger.hasUnreportedExit(),
+    commitsMade: turn.commitsMade,
+    clean: await deps.git.isClean(),
+    ...turn.rounds,
+    limit: turn.limit,
+    planDeclined: ledger.planDeclined,
+    canProbe: deps.limitProbe !== null,
+  };
 }
 
 type Next = { prompt: PromptBlock[] } | { outcome: IterationOutcome };
@@ -362,7 +380,11 @@ async function awaitWork(deps: IterationDeps): Promise<Next> {
       },
     };
   }
-  const finished = ledger.drainFinishedShells();
+  return reportFinished(ledger.drainFinishedShells());
+}
+
+/** Tells the agent how each background command it is waiting on ended; with none to tell, it simply continues. */
+function reportFinished(finished: FinishedShell[]): Next {
   if (finished.length === 0) return { prompt: CONTINUE };
   const report = finished
     .map(
