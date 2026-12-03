@@ -1,18 +1,8 @@
-import { describeChoice, resolveChoice, type ChoiceOverride, type HarnessDefaults } from "./agent-choice.ts";
+import { describeChoice, describeOverride, resolveChoice, type ChoiceOverride, type HarnessDefaults } from "./agent-choice.ts";
 import { AGENT_NAMES, DEFAULT_AGENT } from "./agents/index.ts";
 import { indexInChain, pickInChain, type FallbackChain } from "./rotation.ts";
 import type { RunDir } from "./run-dir.ts";
 import { messageOf } from "./error-message.ts";
-
-/** What an override says, field by field, for a person: "harness devin, model swe-2-high". */
-export function describeOverride(override: ChoiceOverride): string {
-  const said = [
-    override.agent && `harness ${override.agent}`,
-    override.model && `model ${override.model}`,
-    override.effort && `effort ${override.effort}`,
-  ].filter(Boolean);
-  return said.length === 0 ? "nothing" : said.join(", ");
-}
 
 /**
  * What the next session will run on, worked out the way the loop works it out between iterations: the

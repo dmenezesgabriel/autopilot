@@ -59,6 +59,21 @@ export function describeChoice(choice: AgentChoice): string {
 }
 
 /**
+ * What an override says, field by field, for a person; the fields it leaves to the workflow go unsaid.
+ *
+ * @example
+ * describeOverride({ agent: "devin", model: "swe-2-high", effort: null }); // => "harness devin, model swe-2-high"
+ */
+export function describeOverride(override: ChoiceOverride): string {
+  const said = [
+    override.agent && `harness ${override.agent}`,
+    override.model && `model ${override.model}`,
+    override.effort && `effort ${override.effort}`,
+  ].filter(Boolean);
+  return said.length === 0 ? "nothing" : said.join(", ");
+}
+
+/**
  * The choice a session runs on, one field at a time: the operator's override, then the workflow's
  * settings for the harness in use, then the harness's own default (null). The workflow's model and effort
  * are those of the harness they sit under, so an override that switches harness never carries a model

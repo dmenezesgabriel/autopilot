@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   describeChoice,
+  describeOverride,
   parseChoiceFile,
   refreshChoice,
   resolveChoice,
@@ -163,5 +164,16 @@ describe("refreshChoice", () => {
 
     assert.deepEqual(kept, CLAUDE);
     assert.deepEqual(events, [{ type: "agent_choice_invalid", error: "choice file /run/choice.json is not valid JSON" }]);
+  });
+});
+
+describe("describeOverride", () => {
+  it("says each field the override sets and leaves the others unsaid", () => {
+    assert.equal(describeOverride({ agent: "devin", model: "swe-2-high", effort: null }), "harness devin, model swe-2-high");
+    assert.equal(describeOverride({ agent: null, model: null, effort: "high" }), "effort high");
+  });
+
+  it("says nothing for an override that sets no field", () => {
+    assert.equal(describeOverride({ agent: null, model: null, effort: null }), "nothing");
   });
 });
