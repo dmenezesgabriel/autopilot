@@ -45,4 +45,15 @@ export class GitCli implements GitProbe {
     );
     return Number(stdout.trim());
   }
+
+  /** The values of trailer `key` on each commit `to` has that `from` does not, oldest first; commits without it are left out. */
+  async trailerValues(from: string, to: string, key: string): Promise<Array<{ commit: string; value: string }>> {
+    if (from === to) return [];
+    const format = `--format=%H%x09%(trailers:key=${key},valueonly,separator=%x2C)`;
+    const { stdout } = await run("git", ["log", "--reverse", format, `${from}..${to}`], { cwd: this.repoRoot });
+    return stdout.split("\n").flatMap((line) => {
+      const [commit = "", value = ""] = line.split("\t");
+      return value.trim() === "" ? [] : [{ commit, value }];
+    });
+  }
 }

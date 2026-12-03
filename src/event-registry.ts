@@ -54,6 +54,7 @@ export const EVENTS = {
   iteration_crashed: { act: "Read the tail of the newest acp-*.jsonl; the loop opens a fresh session itself, so tell the user if it repeats.", kind: "alert", wake: true, ends: { iteration: "crashed" }, fields: [], means: "The agent's channel closed, or its turn was still open a minute after the loop cancelled it" },
   iteration_yielded: { kind: "progress", ends: { iteration: "yielded" }, fields: ["reason", "viaChain"], means: "The iteration ended on purpose, leaving its work in the tree for the next session: a workflow handler ended it, or the fallback chain did (viaChain), which does not count as a lack of progress" },
   iteration_interrupted: { kind: "alert", wake: false, ends: { iteration: "interrupted" }, fields: ["n", "row", "sessionId", "pending", "running"], means: "A previous loop process died mid-iteration" },
+  order_closed: { kind: "progress", fields: ["id", "commit"], means: "A commit of the iteration carried `Order-Done: <id>`, so that order closed and later sessions no longer get it; `autopilot order <text>` opens a new one if the commit fell short" },
   session_started: { kind: "telemetry", fields: ["sessionId", "agent", "model", "effort"], means: "An agent session opened" },
   mode_changed: { kind: "telemetry", fields: ["mode"], means: "The agent changed mode" },
   plan_ready: { kind: "telemetry", fields: ["plan"], means: "The agent proposed a plan" },

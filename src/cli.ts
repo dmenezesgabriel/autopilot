@@ -21,6 +21,8 @@ usage: autopilot <command> [--repo <dir>] ...
   answer <id> [--why <reason>] <label>...
   reply <id> [--why <reason>] <text>
   use <harness> [--model <id>] [--effort <value>] | use --reset
+  order <text> | order close <n> [--why <evidence>]   work for the worker, given every session until done
+  orders             the open and closed orders
   stop
   report [--json]
   service print|install [run flags]
@@ -28,7 +30,7 @@ usage: autopilot <command> [--repo <dir>] ...
 
 --repo <dir> names the repository (default: the current directory); its autopilot.yaml says everything else.`;
 
-const CTL_COMMANDS = new Set(["status", "answer", "reply", "use", "stop", "report", "service"]);
+const CTL_COMMANDS = new Set(["status", "answer", "reply", "use", "stop", "report", "service", "order", "orders"]);
 
 /** Routes a command line to its command; the exit code is the loop's own for `run`, 0 or 1 otherwise. */
 export async function cli(argv: string[]): Promise<number> {

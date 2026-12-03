@@ -15,6 +15,7 @@ import { describeSummary, summarizeJournal } from "./journal-summary.ts";
 import { describeNextSession } from "./next-session.ts";
 import { checkAnswer, checkStop, type AnswerRequest, type LoopLiveness } from "./operator-checks.ts";
 import { RunDir, isProcessAlive } from "./run-dir.ts";
+import { listOrders, orderCommand } from "./order-commands.ts";
 
 const USAGE = `usage:
   status                       what runs, what waits, what finished, what was decided
@@ -25,6 +26,9 @@ const USAGE = `usage:
                                       never interrupted
   use --reset                          remove the override: the workflow's settings apply again
   stop                         finish after the current iteration, then exit
+  order <text>                 an order every session is given until a commit's \`Order-Done: <n>\` trailer closes it
+  order close <n> [--why <evidence>]   close it yourself
+  orders                       the open orders, then the closed ones with who closed them and on what evidence
   service print|install [run.ts flags...]   the systemd user unit that starts the loop at boot and
                                       restarts a crash; install writes it, enabling it is yours to do
   report [--json]              per agent and outcome: iterations, commits, hours, cost, calls,
@@ -221,6 +225,8 @@ export async function runCtl(args: string[]): Promise<string> {
     return (await nextSessionLines(context)).join("\n");
   }
   if (command === "stop") return stop(runDir);
+  if (command === "order") return orderCommand(runDir.path, argv.slice(1));
+  if (command === "orders") return listOrders(runDir.path);
   const { values, why } = splitWhy(rest);
   if ((command === "answer" || command === "reply") && id && values.length > 0) {
     const kind = command === "answer" ? "question" : "reply";

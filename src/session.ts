@@ -23,6 +23,7 @@ import { liveArgvOf, nodeProcfs } from "./proc-tree.ts";
 import { spawnAcpAgent, type SpawnedAgent } from "./spawn-agent.ts";
 import { askOrchestratorTool } from "./ask-tool.ts";
 import { McpToolServer } from "./mcp-http-server.ts";
+import { OrderBook, ordersPrompt, type Order } from "./orders.ts";
 
 const BACKGROUND_POLL_MS = 10_000;
 
@@ -62,12 +63,14 @@ export function sessionChoice(context: LoopContext, choice: AgentChoice): Sessio
 }
 
 /**
- * The prompt file attached, then the workflow's standing rules. The rules are a block of their own so a
- * session hears them as an instruction, not as part of the file; with none configured there is no block.
+ * The prompt file attached, then the workflow's standing rules, then the orchestrator's open orders. Rules and
+ * orders are blocks of their own so a session hears them as instructions, not as part of the file; with none
+ * there is no block.
  */
 export async function openingPrompt(
   promptFile: string,
   standingRules: string[],
+  openOrders: Order[],
 ): Promise<PromptBlock[]> {
   const text = await readFile(promptFile, "utf8");
   const blocks: PromptBlock[] = [
@@ -84,6 +87,8 @@ export async function openingPrompt(
   if (standingRules.length > 0) {
     blocks.push({ type: "text", text: standingRules.join("\n") });
   }
+  const orders = ordersPrompt(openOrders);
+  if (orders !== null) blocks.push({ type: "text", text: orders });
   return blocks;
 }
 
@@ -216,6 +221,7 @@ async function driveSession(
     openingPrompt: await openingPrompt(
       promptFileOf(context),
       context.workflow.rules,
+      await new OrderBook(context.runDir.path).openOrders(),
     ),
     planFollowUp: planFollowUpOf(context),
     planEndsWithTurn: choice.profile.exitPlan === null,

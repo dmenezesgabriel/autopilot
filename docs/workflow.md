@@ -235,5 +235,9 @@ autopilot wait --repo <repo>         # the next such event, then return (exit 12
 autopilot pending --repo <repo>      # the same, as the questions still unanswered, with their full events
 autopilot answer <id> --why "..." "<label>"   # per question
 autopilot reply <id> --why "..." "<text>"
+autopilot order --repo <repo> "<text>"   # work every session is given until done; `order close <n> --why "..."` closes it by hand
+autopilot orders --repo <repo>       # the open orders, then the closed ones with who closed them and on what evidence
 autopilot status --repo <repo>       # what runs, what waits, what finished
 ```
+
+An order is work done once: fix this defect first, record that measurement, name those files. `rules:` is for what holds in every session. Each session's prompt ends with the open orders and how to close one: the commit that completes an order ends its message with the trailer `Order-Done: <n>`. After every iteration the loop reads the trailers of the iteration's commits, closes those orders and journals `order_closed` with the commit, so the next session no longer gets them. An order the worker cannot complete stays open, and it says why in its last message. Orders live under `<run_dir>/orders/`, one file each and one per close, so `autopilot order` and the loop never overwrite each other.

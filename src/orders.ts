@@ -1,0 +1,126 @@
+import { readdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { ensurePrivateDir } from "./private-dir.ts";
+
+/**
+ * Orders: work the orchestrator hands the worker, kept open until a commit or the orchestrator closes it.
+ * They replace one-time orders written into `rules:` with a prose expiry: one repository's workflow carried 19 of
+ * them (32.6K characters in every session's prompt) after four days in which none was dropped, while each
+ * session spent its opening re-deriving which still held (docs/rationale.md).
+ *
+ * Each order is one file and each close another, both created exclusively and never rewritten, so the loop
+ * and `autopilot order` can write at the same time without losing either's write.
+ */
+
+/** The git trailer a worker's commit carries for each order it completes, as `Order-Done: 3`. */
+export const ORDER_TRAILER = "Order-Done";
+
+export type Order = { id: number; text: string; openedAt: string };
+export type OrderClosure = { id: number; result: string; by: string; closedAt: string };
+export type CloseOutcome = "closed" | "already closed" | "unknown";
+
+const OPEN_FILE = /^(\d+)\.json$/;
+const CLOSED_FILE = /^(\d+)\.closed\.json$/;
+
+/** The orders of one run directory, under its `orders/`. */
+export class OrderBook {
+  private readonly dir: string;
+
+  constructor(runDir: string) {
+    this.dir = join(runDir, "orders");
+  }
+
+  /**
+   * Opens an order with the next free number.
+   *
+   * @example
+   * await new OrderBook(".autopilot-run").open("Fix DEF-201 before the next slice.", new Date()); // { id: 1, ... }
+   */
+  async open(text: string, now: Date): Promise<Order> {
+    await ensurePrivateDir(this.dir);
+    return this.claimNumber(text, now, (await this.numbers(OPEN_FILE)).reduce((max, id) => Math.max(max, id), 0) + 1);
+  }
+
+  /** Closes an order with what shows it done; the first close stands and a later one changes nothing. */
+  async close(id: number, how: { result: string; by: string }, now: Date): Promise<CloseOutcome> {
+    if (!(await this.numbers(OPEN_FILE)).includes(id)) return "unknown";
+    const closure: OrderClosure = { id, ...how, closedAt: now.toISOString() };
+    const written = await createOnly(join(this.dir, `${id}.closed.json`), JSON.stringify(closure));
+    return written ? "closed" : "already closed";
+  }
+
+  /** The orders still open, oldest first: what the next session is given. */
+  async openOrders(): Promise<Order[]> {
+    const closed = new Set(await this.numbers(CLOSED_FILE));
+    const open = (await this.numbers(OPEN_FILE)).filter((id) => !closed.has(id));
+    return Promise.all(open.map((id) => this.read<Order>(`${id}.json`)));
+  }
+
+  /** How each closed order was closed, oldest order first. */
+  async closedOrders(): Promise<OrderClosure[]> {
+    return Promise.all((await this.numbers(CLOSED_FILE)).map((id) => this.read<OrderClosure>(`${id}.closed.json`)));
+  }
+
+  /** Two orders opened at once may pick the same number; the one whose file exists first keeps it. */
+  private async claimNumber(text: string, now: Date, id: number): Promise<Order> {
+    const order: Order = { id, text, openedAt: now.toISOString() };
+    if (await createOnly(join(this.dir, `${id}.json`), JSON.stringify(order))) return order;
+    return this.claimNumber(text, now, id + 1);
+  }
+
+  private async numbers(pattern: RegExp): Promise<number[]> {
+    const names = await readdir(this.dir).catch(() => [] as string[]);
+    const ids = names.flatMap((name) => pattern.exec(name)?.slice(1, 2) ?? []);
+    return ids.map(Number).sort((a, b) => a - b);
+  }
+
+  private async read<T>(name: string): Promise<T> {
+    return JSON.parse(await readFile(join(this.dir, name), "utf8")) as T;
+  }
+}
+
+/** Writes a file that must not exist yet; false when it does. */
+async function createOnly(path: string, text: string): Promise<boolean> {
+  try {
+    await writeFile(path, text, { flag: "wx" });
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
+  }
+}
+
+/** One commit's `Order-Done` trailer, as git prints it: the values of several trailers joined by commas. */
+export type OrderTrailer = { commit: string; value: string };
+
+/**
+ * Each order a commit range says it completed, with the commit that says so, oldest commit first. A value that
+ * is not an order number names no order.
+ *
+ * @example
+ * ordersDone([{ commit: "a1b2", value: "3, 4" }]); // [{ id: 3, commit: "a1b2" }, { id: 4, commit: "a1b2" }]
+ */
+export function ordersDone(trailers: OrderTrailer[]): Array<{ id: number; commit: string }> {
+  return trailers.flatMap(({ commit, value }) =>
+    value
+      .split(",")
+      .map((part) => part.trim())
+      .filter((part) => /^\d+$/.test(part))
+      .map((part) => ({ id: Number(part), commit })),
+  );
+}
+
+/**
+ * The prompt block that gives a session the open orders, or null with none open. Its wording was tried on the
+ * worker model before it shipped: two runs of opencode-go/deepseek-v4.1-flash each put the trailer on the one
+ * commit that completed its order, left an order whose condition did not hold open, and said why.
+ */
+export function ordersPrompt(orders: Order[]): string | null {
+  if (orders.length === 0) return null;
+  return [
+    "Open orders from the orchestrator. Each binds until it is closed. When a commit of yours completes one, end that commit's message",
+    `with a trailer line \`${ORDER_TRAILER}: <number>\`, one per order it completes, after a blank line, and say in the body what shows it done.`,
+    "Never add the trailer for an order the commit does not complete. An order you cannot complete now stays open: say why in your last message.",
+    ...orders.map((order) => `- ${order.id}: ${order.text}`),
+  ].join("\n");
+}

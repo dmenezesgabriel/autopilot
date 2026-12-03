@@ -1,0 +1,104 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { OrderBook, ordersDone, ordersPrompt, ORDER_TRAILER } from "./orders.ts";
+
+let dir = "";
+const NOW = new Date("2026-12-03T20:00:00Z");
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "orders-"));
+});
+
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+describe("OrderBook", () => {
+  it("numbers orders from 1 and lists the open ones oldest first", async () => {
+    const book = new OrderBook(dir);
+
+    await book.open("Fix DEF-201 first.", NOW);
+    await book.open("Name the files you read.", NOW);
+
+    assert.deepEqual(
+      (await book.openOrders()).map(({ id, text }) => ({ id, text })),
+      [{ id: 1, text: "Fix DEF-201 first." }, { id: 2, text: "Name the files you read." }],
+    );
+  });
+
+  it("gives orders opened at the same time different numbers", async () => {
+    const book = new OrderBook(dir);
+
+    const opened = await Promise.all(["a", "b", "c", "d"].map((text) => book.open(text, NOW)));
+
+    assert.deepEqual(opened.map((order) => order.id).sort(), [1, 2, 3, 4]);
+  });
+
+  it("drops a closed order from the open ones and keeps its result", async () => {
+    const book = new OrderBook(dir);
+    await book.open("Fix DEF-201 first.", NOW);
+    await book.open("Name the files you read.", NOW);
+
+    const outcome = await book.close(1, { result: "commit abc123", by: "worker" }, NOW);
+
+    assert.equal(outcome, "closed");
+    assert.deepEqual((await book.openOrders()).map((order) => order.id), [2]);
+    assert.deepEqual((await book.closedOrders()).map(({ id, result, by }) => ({ id, result, by })), [{ id: 1, result: "commit abc123", by: "worker" }]);
+  });
+
+  it("keeps the first close of an order and says a second one changed nothing", async () => {
+    const book = new OrderBook(dir);
+    await book.open("Fix DEF-201 first.", NOW);
+    await book.close(1, { result: "commit abc123", by: "worker" }, NOW);
+
+    const again = await book.close(1, { result: "by hand", by: "orchestrator" }, NOW);
+
+    assert.equal(again, "already closed");
+    assert.equal((await book.closedOrders())[0]?.result, "commit abc123");
+  });
+
+  it("refuses to close an order that was never opened", async () => {
+    const book = new OrderBook(dir);
+
+    assert.equal(await book.close(9, { result: "x", by: "worker" }, NOW), "unknown");
+  });
+
+  it("has no orders before the first one is opened", async () => {
+    assert.deepEqual(await new OrderBook(join(dir, "never-made")).openOrders(), []);
+  });
+});
+
+describe("ordersDone", () => {
+  it("pairs each order number a trailer names with its commit, in commit order, and skips what is not a number", () => {
+    const done = ordersDone([
+      { commit: "aaa", value: "3" },
+      { commit: "bbb", value: "4, 5" },
+      { commit: "ccc", value: "#6 done" },
+    ]);
+
+    assert.deepEqual(done, [
+      { id: 3, commit: "aaa" },
+      { id: 4, commit: "bbb" },
+      { id: 5, commit: "bbb" },
+    ]);
+  });
+});
+
+describe("ordersPrompt", () => {
+  it("lists each open order with its number and says how a commit closes one", () => {
+    const text = ordersPrompt([
+      { id: 3, text: "Fix DEF-201 first.", openedAt: NOW.toISOString() },
+      { id: 5, text: "Name the files you read.", openedAt: NOW.toISOString() },
+    ]);
+
+    assert.match(text ?? "", /- 3: Fix DEF-201 first\.\n- 5: Name the files you read\.$/);
+    assert.match(text ?? "", new RegExp(`\`${ORDER_TRAILER}: <number>\``));
+  });
+
+  it("is nothing when no order is open", () => {
+    assert.equal(ordersPrompt([]), null);
+  });
+});

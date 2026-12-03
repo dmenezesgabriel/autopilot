@@ -20,7 +20,7 @@ afterEach(async () => {
 
 describe("openingPrompt", () => {
   it("attaches the prompt file, says to follow it, then states the standing rules as one block", async () => {
-    const blocks = await openingPrompt(file, ["Rule one.", "Rule two."]);
+    const blocks = await openingPrompt(file, ["Rule one.", "Rule two."], []);
 
     assert.deepEqual(blocks, [
       {
@@ -37,8 +37,15 @@ describe("openingPrompt", () => {
   });
 
   it("adds no rules block when the repository configures none", async () => {
-    const blocks = await openingPrompt(file, []);
+    const blocks = await openingPrompt(file, [], []);
 
     assert.equal(blocks.length, 2);
+  });
+
+  it("gives the open orders as a block of their own after the rules", async () => {
+    const blocks = await openingPrompt(file, ["Rule one."], [{ id: 4, text: "Fix DEF-201 first.", openedAt: "2026-12-03T20:00:00.000Z" }]);
+
+    assert.equal(blocks.length, 4);
+    assert.match(blocks[3]?.type === "text" ? blocks[3].text : "", /^Open orders from the orchestrator\.[\s\S]*\n- 4: Fix DEF-201 first\.$/);
   });
 });
