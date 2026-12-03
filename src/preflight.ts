@@ -4,6 +4,7 @@ import { cpus, loadavg } from "node:os";
 import type { Clock } from "./clock.ts";
 import { hintFor, isWrapper, type WrapperRule } from "./process-wrapper.ts";
 import type { LeftoverRule } from "./workflow.ts";
+import { messageOf } from "./error-message.ts";
 
 export type HostReadings = {
   load1: number;
@@ -141,7 +142,7 @@ async function readRow(deps: PreflightDeps): Promise<RowReading> {
   try {
     return { kind: "row", row: await deps.nextRow() };
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = messageOf(error);
     return { kind: "unreadable", blocker: { kind: "backlog_error", reason: `the backlog could not be read: ${message}` } };
   }
 }

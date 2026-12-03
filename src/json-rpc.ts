@@ -1,3 +1,5 @@
+import { messageOf } from "./error-message.ts";
+
 /** One newline-delimited JSON frame per line, the framing `claude-agent-acp` speaks on stdio. */
 export interface LineChannel {
   send(line: string): void;
@@ -106,7 +108,7 @@ export class JsonRpcConnection {
       this.channel.send(JSON.stringify({ jsonrpc: "2.0", id, result }));
     } catch (error) {
       const code = error instanceof RpcError ? error.code : METHOD_NOT_FOUND;
-      const message = error instanceof Error ? error.message : String(error);
+      const message = messageOf(error);
       this.channel.send(
         JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } }),
       );

@@ -6,6 +6,7 @@ import type { RotationState } from "./rotation.ts";
 import type { RunDir } from "./run-dir.ts";
 import type { Workflow } from "./workflow.ts";
 import type { WorkflowEngine } from "./workflow-engine.ts";
+import { messageOf } from "./error-message.ts";
 
 /** Everything one loop run shares: the repository, its workflow as last read, and the ways to journal and ask. */
 export type LoopContext = {
@@ -42,7 +43,7 @@ export async function rotationStateOf(context: LoopContext): Promise<RotationSta
   try {
     return await context.runDir.readRotation();
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
+    const reason = messageOf(error);
     await context.emit({ type: "agent_choice_invalid", error: reason });
     return { limited: {} };
   }

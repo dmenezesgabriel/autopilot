@@ -2,6 +2,7 @@ import { describeChoice, resolveChoice, type ChoiceOverride, type HarnessDefault
 import { AGENT_NAMES, DEFAULT_AGENT } from "./agents/index.ts";
 import { indexInChain, pickInChain, type FallbackChain } from "./rotation.ts";
 import type { RunDir } from "./run-dir.ts";
+import { messageOf } from "./error-message.ts";
 
 /** What an override says, field by field, for a person: "harness devin, model swe-2-high". */
 export function describeOverride(override: ChoiceOverride): string {
@@ -34,7 +35,7 @@ export async function describeNextSession(
   try {
     override = await runDir.readChoice();
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
+    const reason = messageOf(error);
     return [`next session: the current choice stays, because ${reason}`];
   }
   const choice = resolveChoice(override, workflow, DEFAULT_AGENT);
@@ -63,7 +64,7 @@ async function fallbackLines(
   try {
     limited = (await runDir.readRotation()).limited;
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
+    const reason = messageOf(error);
     return [`  fallback: the chain cannot be read, so nothing rotates: ${reason}`];
   }
   const pick = pickInChain(fb, choice, limited, new Date());

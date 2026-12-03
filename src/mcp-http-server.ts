@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { messageOf } from "./error-message.ts";
 
 /** One tool the loop offers an agent. `run` throws to report bad arguments; the model reads the message and may retry. */
 export type McpTool = {
@@ -123,7 +124,7 @@ export class McpToolServer {
     try {
       return { result: { content: [{ type: "text", text: await tool.run(params["arguments"]) }] } };
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = messageOf(error);
       return { result: { isError: true, content: [{ type: "text", text: message }] } };
     }
   }

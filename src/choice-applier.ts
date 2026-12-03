@@ -1,6 +1,7 @@
 import { ModelSelectionError } from "./acp-agent.ts";
 import type { ChoiceApplier } from "./chain-session.ts";
 import { RpcError } from "./json-rpc.ts";
+import { messageOf } from "./error-message.ts";
 
 /** The part of a live agent a switch needs; `AcpAgent` satisfies it. */
 export interface ModelSelector {
@@ -52,7 +53,7 @@ async function restore(agent: ModelSelector, before: Setting, refusal: Error): P
     if (before.model !== null) await agent.selectModel(before.model);
     if (before.effort !== null) await agent.selectEffort(before.effort);
   } catch (error) {
-    const why = error instanceof Error ? error.message : String(error);
+    const why = messageOf(error);
     throw new ModelSelectionError(
       `the session could not be put back on model ${before.model}, effort ${before.effort} after "${refusal.message}": ${why}`,
     );

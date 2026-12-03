@@ -2,6 +2,7 @@ import { isCtlCommand, runCtl } from "./ctl.ts";
 import { isEntryPoint } from "./entry-point.ts";
 import { main as runLoop } from "./run.ts";
 import { events, guide, init, pending, readVersion, simulateCommand, validate, waitCommand, watch } from "./workflow-commands.ts";
+import { messageOf } from "./error-message.ts";
 
 const USAGE = `autopilot: drives an ACP coding agent through a repository's backlog, one session per commit.
 
@@ -66,7 +67,7 @@ export function main(argv: string[]): void {
   cli(argv).then(
     (code) => process.exit(code),
     (error: unknown) => {
-      console.error(error instanceof Error ? error.message : String(error));
+      console.error(messageOf(error));
       process.exit(1);
     },
   );

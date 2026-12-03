@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { messageOf } from "./error-message.ts";
 
 /** How a workflow names the probe it wants: `cam` asks the cam CLI, `none` waits for the agent's reset time. */
 export type LimitProbeKind = "cam" | "none";
@@ -67,7 +68,7 @@ export class CamLimitProbe implements LimitProbe {
     try {
       output = await this.run("cam", ["status", "--json"]);
     } catch (error) {
-      return unknown(`\`cam status --json\` failed: ${error instanceof Error ? error.message : String(error)}`);
+      return unknown(`\`cam status --json\` failed: ${messageOf(error)}`);
     }
     return readingOfCamStatus(output);
   }

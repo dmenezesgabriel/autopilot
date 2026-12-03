@@ -1,4 +1,5 @@
 import type { LoopEvent } from "./event-registry.ts";
+import { messageOf } from "./error-message.ts";
 
 /**
  * Which harness (the agent program the loop drives) runs a session, on which model and at which effort.
@@ -142,7 +143,7 @@ export async function refreshChoice(
     await deps.emit({ type: "agent_choice_changed", from: current, to: wanted });
     return wanted;
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
+    const reason = messageOf(error);
     await deps.emit({ type: "agent_choice_invalid", error: reason });
     return current;
   }
