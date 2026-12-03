@@ -1,3 +1,4 @@
+import { messageOf } from "./error-message.ts";
 import { resolve } from "node:path";
 import { loadWorkflow, runDirNameOf, DEFAULT_WORKFLOW_FILE, WorkflowMissingError, type Workflow } from "./workflow.ts";
 import { selfCommand } from "./self-command.ts";
@@ -147,7 +148,7 @@ export async function runContextFor(repoRoot: string, workflowFlag: string | nul
     return { runDir: runDirOf(repoRoot, workflow, given), workflow, problem: null };
   } catch (error) {
     if (error instanceof WorkflowMissingError) throw error;
-    const problem = (error as Error).message;
+    const problem = messageOf(error);
     const name = given ?? (await runDirNameOf(file).catch(() => null));
     if (name === null) {
       throw new Error(`${problem}\nit does not read as YAML, so it cannot name the run directory either: say which with --run-dir <dir>`);

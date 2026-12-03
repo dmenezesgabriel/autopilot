@@ -1,3 +1,4 @@
+import { messageOf } from "./error-message.ts";
 import { resolve } from "node:path";
 import { systemClock } from "./clock.ts";
 import { AGENT_NAMES, DEFAULT_AGENT, profileFor } from "./agents/index.ts";
@@ -159,7 +160,7 @@ async function reloadWorkflow(context: LoopContext): Promise<void> {
     context.workflow = await loadWorkflow(context.workflowPath, context.workflowRequired);
     context.engine.replace(context.workflow.handlers);
   } catch (error) {
-    await context.emit({ type: "workflow_invalid", error: (error as Error).message });
+    await context.emit({ type: "workflow_invalid", error: messageOf(error) });
   }
 }
 

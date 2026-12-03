@@ -1,3 +1,4 @@
+import { messageOf } from "./error-message.ts";
 import { readFile } from "node:fs/promises";
 import { AGENT_NAMES } from "./agents/index.ts";
 import { EVENT_NAMES, defaultWakeEvents, isEventName, type EventName } from "./event-registry.ts";
@@ -129,7 +130,7 @@ function parseHandlersAt(raw: Obj, name: string): Handler[] {
   try {
     return parseHandlers(raw["on"]);
   } catch (error) {
-    throw new Error(`${name}: ${(error as Error).message}`);
+    throw new Error(`${name}: ${messageOf(error)}`);
   }
 }
 

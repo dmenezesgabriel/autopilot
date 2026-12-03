@@ -1,3 +1,4 @@
+import { messageOf } from "./error-message.ts";
 import { parse } from "yaml";
 
 /**
@@ -11,6 +12,6 @@ export function readYaml(text: string, source: string): unknown {
   try {
     return parse(text, { strict: true, uniqueKeys: true });
   } catch (error) {
-    throw new Error(`${source}: not valid YAML (${(error as Error).message.split("\n")[0]})`);
+    throw new Error(`${source}: not valid YAML (${messageOf(error).split("\n")[0]})`);
   }
 }
