@@ -102,34 +102,39 @@ function fromToolCall(update: SessionUpdate): AgentSignal[] {
   return signals;
 }
 
+/** A tool call update can start a background shell, report one's exit, and finish the call, each independently. */
 function fromToolCallUpdate(update: SessionUpdate): AgentSignal[] {
-  const signals: AgentSignal[] = [];
   const meta = update._meta ?? {};
+  return [backgroundStartOf(update, meta), backgroundExitOf(meta), toolFinishOf(update)].filter(
+    (signal): signal is AgentSignal => signal !== null,
+  );
+}
+
+function backgroundStartOf(update: SessionUpdate, meta: UpdateMeta): AgentSignal | null {
   const shellId = meta["cognition.ai/backgroundShellId"];
-  if (meta["cognition.ai/background"] && shellId) {
-    signals.push({
-      type: "background_started",
-      shellId,
-      toolCallId: update.toolCallId ?? null,
-      command: meta["cognition.ai/backgroundCommand"] ?? "",
-      // Joined onto the signal by the dialect from the tool_call's rawInput.
-      rawCommand: null,
-      auto: meta["cognition.ai/backgroundRequested"] !== true,
-      outputPath: null,
-    });
-  }
-  if (meta.terminal_exit) {
-    signals.push({
-      type: "background_exited",
-      shellId: meta.terminal_exit.terminal_id,
-      exitCode: meta.terminal_exit.exit_code,
-    });
-  }
-  if (update.status === "completed" || update.status === "failed") {
-    signals.push({
-      type: "tool_finished",
-      toolCallId: update.toolCallId ?? "",
-    });
-  }
-  return signals;
+  if (!meta["cognition.ai/background"] || !shellId) return null;
+  return {
+    type: "background_started",
+    shellId,
+    toolCallId: update.toolCallId ?? null,
+    command: meta["cognition.ai/backgroundCommand"] ?? "",
+    // Joined onto the signal by the dialect from the tool_call's rawInput.
+    rawCommand: null,
+    auto: meta["cognition.ai/backgroundRequested"] !== true,
+    outputPath: null,
+  };
+}
+
+function backgroundExitOf(meta: UpdateMeta): AgentSignal | null {
+  if (!meta.terminal_exit) return null;
+  return {
+    type: "background_exited",
+    shellId: meta.terminal_exit.terminal_id,
+    exitCode: meta.terminal_exit.exit_code,
+  };
+}
+
+function toolFinishOf(update: SessionUpdate): AgentSignal | null {
+  if (update.status !== "completed" && update.status !== "failed") return null;
+  return { type: "tool_finished", toolCallId: update.toolCallId ?? "" };
 }

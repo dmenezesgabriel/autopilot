@@ -229,6 +229,19 @@ describe("harness, model, effort and command from the workflow and the flags", (
     assert.deepEqual(result.commits, ["ship R-1"]);
   });
 
+  it("refuses a choice.json it cannot read even when start flags are given, instead of dropping what it set", async () => {
+    const result = await run({
+      workflow: "harness: claude\n",
+      sessions: [],
+      files: { ...ONE_ROW, ".run/choice.json": "{ not json" },
+      args: ["--model", "haiku"],
+    });
+
+    assert.notEqual(result.exitCode, 0);
+    assert.match(result.stderr, /choice file .*choice\.json is not valid JSON/);
+    assert.equal(await result.read(".run/choice.json"), "{ not json", "the file is left for the operator to fix");
+  });
+
   it("keeps an override file over the workflow, field by field, until the override is reset", async () => {
     const result = await run({
       workflow: "harness: devin\nharnesses:\n  devin: { model: swe-2-high }\n",

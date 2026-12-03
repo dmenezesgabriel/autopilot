@@ -164,11 +164,8 @@ export class AcpAgent {
     return this.currentEffort() ?? effort;
   }
 
-  /** Checks [value] against what the agent offers, sets it, and trusts only the read-back in the reply. */
-  private async setOption(
-    choice: Choice,
-    value: string,
-  ): Promise<ConfigOption[] | undefined> {
+  /** The agent's option for [choice] when it offers [value]; refuses, naming what it does offer, when it does not. */
+  private offering(choice: Choice, value: string): ChosenOption {
     const option = this.chosen[choice.key];
     const wanted = JSON.stringify(value);
     if (option === null) {
@@ -181,6 +178,15 @@ export class AcpAgent {
         `${choice.flag} ${wanted} is not ${choice.noun} the agent offers (${describeOffered(option.offered)})`,
       );
     }
+    return option;
+  }
+
+  /** Checks [value] against what the agent offers, sets it, and trusts only the read-back in the reply. */
+  private async setOption(
+    choice: Choice,
+    value: string,
+  ): Promise<ConfigOption[] | undefined> {
+    const option = this.offering(choice, value);
     const reply = (await this.rpc.request("session/set_config_option", {
       sessionId: this.sessionId,
       configId: option.id,
@@ -189,7 +195,7 @@ export class AcpAgent {
     const read = optionOf(reply.configOptions, choice);
     if (read?.running !== value) {
       throw new ModelSelectionError(
-        `${choice.runs} ${JSON.stringify(read?.running ?? null)} after ${choice.flag} ${wanted} was set: it did not take the choice`,
+        `${choice.runs} ${JSON.stringify(read?.running ?? null)} after ${choice.flag} ${JSON.stringify(value)} was set: it did not take the choice`,
       );
     }
     this.chosen[choice.key] = read;

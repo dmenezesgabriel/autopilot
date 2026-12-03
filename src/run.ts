@@ -28,7 +28,7 @@ import { journalSignals } from "./signal-journal.ts";
 import { summarizeJournal } from "./journal-summary.ts";
 import { sessionChoice, runSession } from "./session.ts";
 import { isEntryPoint } from "./entry-point.ts";
-import { DEFAULT_WORKFLOW_FILE, loadWorkflow } from "./workflow.ts";
+import { DEFAULT_WORKFLOW_FILE, loadWorkflow, type Workflow } from "./workflow.ts";
 import { WorkflowEngine } from "./workflow-engine.ts";
 import { WorkflowMailboxFiles } from "./workflow-hook.ts";
 import { closeDoneOrders } from "./loop-orders.ts";
@@ -256,13 +256,10 @@ function workflowFiles(
   return { files, engine };
 }
 
-export async function main(argv: string[]): Promise<number> {
-  const args = parseArguments(argv, process.cwd());
-  const workflow = await loadWorkflow(args.workflowPath, args.workflowRequired);
-  const runDir = new RunDir(args.runDir ?? resolve(args.repoRoot, workflow.runDir));
-  await runDir.acquireLock(process.pid, isProcessAlive);
+/** The loop's context for this start: the repository, its workflow and run directory, and the journal they write to. */
+async function loopContextOf(args: RunArguments, workflow: Workflow, runDir: RunDir): Promise<LoopContext> {
   const { files, engine } = workflowFiles(runDir, args.repoRoot, workflow.handlers);
-  const context: LoopContext = {
+  return {
     repoRoot: args.repoRoot,
     workflowPath: args.workflowPath,
     workflowRequired: args.workflowRequired,
@@ -275,6 +272,26 @@ export async function main(argv: string[]): Promise<number> {
     mailbox: new Mailbox(files, systemClock, DEFAULT_TIMING, nextAskNumber(await runDir.readEvents())),
     emit: (event) => files.appendEvent(event),
   };
+}
+
+/**
+ * The agent this start runs: the start flags, laid over the override already in choice.json and saved there
+ * so `autopilot use` and `next` see them, then resolved against the workflow. A choice.json that cannot be
+ * read is refused whether or not flags were given; dropping it quietly would lose the model and effort it set.
+ */
+async function startingChoice(args: RunArguments, runDir: RunDir, workflow: Workflow): Promise<AgentChoice> {
+  const existing = await runDir.readChoice();
+  const flagged = overrideFromFlags(args, existing);
+  if (flagged !== null) await runDir.writeChoice(flagged);
+  return resolveChoice(flagged ?? existing, workflow, DEFAULT_AGENT);
+}
+
+export async function main(argv: string[]): Promise<number> {
+  const args = parseArguments(argv, process.cwd());
+  const workflow = await loadWorkflow(args.workflowPath, args.workflowRequired);
+  const runDir = new RunDir(args.runDir ?? resolve(args.repoRoot, workflow.runDir));
+  await runDir.acquireLock(process.pid, isProcessAlive);
+  const context = await loopContextOf(args, workflow, runDir);
   journalSignals({
     on: (signal, handler) => process.once(signal, handler),
     emit: context.emit,
@@ -282,9 +299,7 @@ export async function main(argv: string[]): Promise<number> {
     exit: (code) => process.exit(code),
   });
   try {
-    const flagged = overrideFromFlags(args, await runDir.readChoice().catch(() => null));
-    if (flagged !== null) await runDir.writeChoice(flagged);
-    const choice = resolveChoice(await runDir.readChoice(), context.workflow, DEFAULT_AGENT);
+    const choice = await startingChoice(args, runDir, workflow);
     context.commandOverride = args.agentCommand === null ? null : { agent: choice.agent, command: args.agentCommand };
     await context.emit({
       type: "loop_started",
