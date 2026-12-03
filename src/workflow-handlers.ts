@@ -10,6 +10,8 @@ export type Action =
   | { kind: "answer"; choice: AnswerChoice }
   | { kind: "reply"; text: string }
   | { kind: "run"; command: string | string[]; timeoutMs: number }
+  /** A run whose exit 1 means findings for the orchestrator to judge, not a broken workflow. */
+  | { kind: "check"; command: string | string[]; timeoutMs: number }
   | { kind: "use"; agent: string | null; model: string | null; effort: string | null }
   | { kind: "stop" }
   | { kind: "yield"; reason: string };
@@ -24,7 +26,7 @@ export type Handler = {
   actions: Action[];
 };
 
-const ACTIONS = ["answer", "reply", "run", "use", "stop", "yield"] as const;
+const ACTIONS = ["answer", "reply", "run", "check", "use", "stop", "yield"] as const;
 /** The one event each of these may be used on: the loop reads their result, so they mean nothing elsewhere. */
 const ONLY_ON: Record<string, EventName> = { answer: "needs_answer", reply: "needs_reply", yield: "rate_limited" };
 const RUN_TIMEOUT_SECONDS = 60;
@@ -78,7 +80,8 @@ function parseAction(event: EventName, raw: unknown, where: string): Action {
     case "answer": return { kind: "answer", choice: parseChoice(value, path) };
     case "reply": return { kind: "reply", text: templated(value, event, path) };
     case "yield": return { kind: "yield", reason: templated(value, event, path) };
-    case "run": return parseRun(value, event, path);
+    case "run": return parseRun("run", value, event, path);
+    case "check": return parseRun("check", value, event, path);
     case "use": return parseUse(value, path);
     case "stop": return value === true ? { kind: "stop" } : fail(path, "true", value);
   }
@@ -97,18 +100,21 @@ function parseChoice(value: unknown, where: string): AnswerChoice {
   return { choose: regex(obj["choose"], `${where}.choose`) };
 }
 
-function parseRun(value: unknown, event: EventName, where: string): Action {
-  if (typeof value === "string" || Array.isArray(value)) return runOf(value, event, where, RUN_TIMEOUT_SECONDS);
+type CommandKind = "run" | "check";
+
+/** `run` and `check` take a command the same three ways; only what the loop makes of its exit differs. */
+function parseRun(kind: CommandKind, value: unknown, event: EventName, where: string): Action {
+  if (typeof value === "string" || Array.isArray(value)) return runOf(kind, value, event, where, RUN_TIMEOUT_SECONDS);
   const obj = asObject(value, where);
   onlyKeys(obj, ["command", "timeout_seconds"], where);
-  return runOf(obj["command"], event, `${where}.command`, number(obj, "timeout_seconds", where, RUN_TIMEOUT_SECONDS));
+  return runOf(kind, obj["command"], event, `${where}.command`, number(obj, "timeout_seconds", where, RUN_TIMEOUT_SECONDS));
 }
 
-function runOf(command: unknown, event: EventName, where: string, seconds: number): Action {
-  if (typeof command === "string") return shellRun(command, where, seconds);
+function runOf(kind: CommandKind, command: unknown, event: EventName, where: string, seconds: number): Action {
+  if (typeof command === "string") return shellRun(kind, command, where, seconds);
   if (Array.isArray(command) && command.length > 0) {
     const argv = command.map((word, k) => templated(word, event, `${where}[${k}]`));
-    return { kind: "run", command: argv, timeoutMs: seconds * 1000 };
+    return { kind, command: argv, timeoutMs: seconds * 1000 };
   }
   return fail(where, "a shell command text or a non-empty argument list", command);
 }
@@ -118,11 +124,11 @@ function runOf(command: unknown, event: EventName, where: string, seconds: numbe
  * filling them into a shell would run what the agent wrote. The argument-list form passes them as plain
  * arguments, and every command also gets the whole event as JSON on stdin and in AUTOPILOT_EVENT.
  */
-function shellRun(command: string, where: string, seconds: number): Action {
+function shellRun(kind: CommandKind, command: string, where: string, seconds: number): Action {
   if (placeholdersIn(command).length > 0) {
     return fail(where, "a shell text without {{field}} (use the argument-list form, or read AUTOPILOT_EVENT)", command);
   }
-  return { kind: "run", command, timeoutMs: seconds * 1000 };
+  return { kind, command, timeoutMs: seconds * 1000 };
 }
 
 function parseUse(value: unknown, where: string): Action {

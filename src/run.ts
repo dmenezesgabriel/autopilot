@@ -10,7 +10,7 @@ import {
   type RefreshDeps,
 } from "./agent-choice.ts";
 import { readNextRow, type BacklogPorts } from "./backlog-source.ts";
-import { captureFirstLine, runCommand } from "./command-runner.ts";
+import { captureFirstLine, checkCommand, runCommand } from "./command-runner.ts";
 import { requiredValue } from "./flags.ts";
 import { GitCli } from "./git-probe.ts";
 import { DEFAULT_TIMING, DirectoryMailboxFiles, Mailbox, nextAskNumber } from "./mailbox.ts";
@@ -224,6 +224,7 @@ function workflowFiles(runDir: RunDir, repoRoot: string, workflowHandlers: LoopC
     writeChoice: (choice) => runDir.writeChoice(choice),
     requestStop: () => runDir.requestStop(),
     run: (command, event, timeoutMs) => runCommand(command, event, timeoutMs, { repoRoot, runDir: runDir.path }),
+    check: (command, event, timeoutMs) => checkCommand(command, event, timeoutMs, { repoRoot, runDir: runDir.path }),
     emit: (event) => (holder.files as WorkflowMailboxFiles).appendEvent(event),
   });
   holder.files = new WorkflowMailboxFiles(inner, engine);

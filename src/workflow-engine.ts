@@ -11,6 +11,8 @@ export interface EnginePorts {
   requestStop(): Promise<void>;
   /** Runs a command for an event; rejects when it fails or outlives its timeout. */
   run(command: string | string[], event: LoopEvent, timeoutMs: number): Promise<void>;
+  /** Runs a check for an event: null when it passes, its findings when it has some; rejects when the check itself breaks. */
+  check(command: string | string[], event: LoopEvent, timeoutMs: number): Promise<string | null>;
   emit(event: LoopEvent): Promise<void>;
 }
 
@@ -98,11 +100,19 @@ export class WorkflowEngine {
       case "answer": return answer === null ? undefined : this.ports.writeAnswer(id, answer, why);
       case "reply": return this.ports.writeAnswer(id, render(action.text, event), why);
       case "run": return this.ports.run(commandFor(action.command, event), event, action.timeoutMs);
+      case "check": return checkWith(this.ports, action, event, handler);
       case "use": return this.ports.writeChoice({ agent: action.agent as string, model: action.model, effort: action.effort });
       case "stop": return this.ports.requestStop();
       case "yield": return undefined;
     }
   }
+}
+
+/** Findings wake the orchestrator to judge them; they never go back to the agent on their own. */
+async function checkWith(ports: EnginePorts, action: Extract<Action, { kind: "check" }>, event: LoopEvent, handler: Handler): Promise<void> {
+  const findings = await ports.check(commandFor(action.command, event), event, action.timeoutMs);
+  if (findings === null) return;
+  await ports.emit({ type: "workflow_check_failed", event: event.type, handler: handler.name, findings });
 }
 
 function commandFor(command: string | string[], event: LoopEvent): string | string[] {

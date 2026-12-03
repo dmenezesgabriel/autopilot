@@ -13,12 +13,19 @@ class FakePorts implements EnginePorts {
   runs: Array<[string | string[], number]> = [];
   events: LoopEvent[] = [];
   failRun = false;
+  /** What the fake check reports: null passes, a text is its findings, an Error is a check that broke. */
+  checkResult: string | null | Error = null;
   async writeAnswer(id: string, answer: Answer, why: string): Promise<void> { this.answers.push([id, answer, why]); }
   async writeChoice(choice: AgentChoice): Promise<void> { this.choices.push(choice); }
   async requestStop(): Promise<void> { this.stops += 1; }
   async run(command: string | string[], _event: LoopEvent, timeoutMs: number): Promise<void> {
     this.runs.push([command, timeoutMs]);
     if (this.failRun) throw new Error("notify.sh ended with exit 3");
+  }
+  async check(command: string | string[], _event: LoopEvent, timeoutMs: number): Promise<string | null> {
+    this.runs.push([command, timeoutMs]);
+    if (this.checkResult instanceof Error) throw this.checkResult;
+    return this.checkResult;
   }
   async emit(event: LoopEvent): Promise<void> { this.events.push(event); }
 }
@@ -152,6 +159,40 @@ describe("WorkflowEngine actions", () => {
       ["workflow_applied", "tell", undefined],
     ]);
     assert.match(String(ports.events[0]?.["error"]), /exit 3/);
+  });
+});
+
+describe("WorkflowEngine check", () => {
+  const REVIEW = "  iteration_done:\n    - name: review\n      do: { check: { command: [./review.sh, \"{{head}}\"], timeout_seconds: 1800 } }";
+  const DONE: LoopEvent = { type: "iteration_done", head: "abc123" };
+
+  async function checked(result: string | null | Error): Promise<FakePorts> {
+    const ports = new FakePorts();
+    ports.checkResult = result;
+    const { engine } = engineFor(REVIEW, ports);
+    engine.start(DONE, engine.plan(DONE) as never);
+    await engine.idle();
+    return ports;
+  }
+
+  it("wakes the orchestrator with a check's findings, as their own event rather than a workflow error", async () => {
+    const ports = await checked("2 unmet: see .autopilot-run/reviews/abc123.md");
+
+    assert.deepEqual(ports.runs, [[["./review.sh", "abc123"], 1_800_000]]);
+    assert.deepEqual(ports.events[0], { type: "workflow_check_failed", event: "iteration_done", handler: "review", findings: "2 unmet: see .autopilot-run/reviews/abc123.md" });
+    assert.equal(ports.events[1]?.type, "workflow_applied");
+  });
+
+  it("says nothing beyond the handler having run when the check passes", async () => {
+    const ports = await checked(null);
+
+    assert.deepEqual(ports.events.map((e) => e.type), ["workflow_applied"]);
+  });
+
+  it("reports a check that broke as a workflow error, not as findings", async () => {
+    const ports = await checked(new Error("review.sh ended with exit 2: opencode not found"));
+
+    assert.deepEqual(ports.events.map((e) => [e.type, e["action"]]), [["workflow_error", "check"], ["workflow_applied", undefined]]);
   });
 });
 

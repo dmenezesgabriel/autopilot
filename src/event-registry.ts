@@ -87,6 +87,7 @@ export const EVENTS = {
   agent_signal: { kind: "telemetry", fields: ["method", "params", "cause"], means: "A vendor notification nobody has read yet" },
   workflow_applied: { kind: "telemetry", fields: ["event", "handler", "actions"], means: "A workflow handler ran its actions for an event" },
   workflow_error: { act: "Read `handler` and `action` in the event and fix the workflow file; the loop reads it again at the next iteration.", kind: "alert", wake: true, fields: ["event", "handler", "action", "error"], means: "A workflow action failed; the loop goes on" },
+  workflow_check_failed: { act: "Judge each finding in `findings` (and the report it names) yourself against the row's PRD, the backlog and your earlier answers; turn only the ones you reproduced into work for the agent, a reopened row or a rule, and drop the rest. Never forward them unread.", kind: "decision", fields: ["event", "handler", "findings"], means: "A workflow `check` exited 1: its findings, which may be wrong, wait for a judgment; the loop goes on" },
   workflow_invalid: { act: "Fix the workflow file named in `error`.", kind: "alert", wake: true, fields: ["error"], means: "The workflow file could not be read at an iteration start; the previous one stays" },
 } as const satisfies Record<string, EventSpec>;
 

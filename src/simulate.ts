@@ -26,6 +26,7 @@ const NO_PORTS = {
   writeChoice: async () => undefined,
   requestStop: async () => undefined,
   run: async () => undefined,
+  check: async () => null,
   emit: async () => undefined,
 };
 

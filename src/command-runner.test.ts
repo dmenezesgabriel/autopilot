@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { captureFirstLine, runCommand } from "./command-runner.ts";
+import { captureFirstLine, checkCommand, runCommand } from "./command-runner.ts";
 
 let dir = "";
 beforeEach(async () => {
@@ -102,5 +102,34 @@ describe("a command's time limit", () => {
 
   it("names the limit in the failure, so a waiting loop's journal says why it waits", async () => {
     await assert.rejects(() => captureFirstLine(["sleep", "10"], dir, 200), /sleep timed out after 0\.2s and was killed/);
+  });
+});
+
+describe("checkCommand", () => {
+  const exiting = (code: number, out: string): string[] => [process.execPath, "-e", `process.stdout.write(${JSON.stringify(out)}); process.exit(${code})`];
+
+  it("passes with nothing to report when the check exits 0", async () => {
+    assert.equal(await checkCommand(exiting(0, "all conditions met\n"), EVENT, 10_000, context()), null);
+  });
+
+  it("returns what the check printed, trimmed, when it exits 1: its findings", async () => {
+    assert.equal(await checkCommand(exiting(1, "\n2 unmet: see reviews/abc.md\n"), EVENT, 10_000, context()), "2 unmet: see reviews/abc.md");
+  });
+
+  it("keeps only the end of long findings, since they go into the journal", async () => {
+    const findings = await checkCommand(exiting(1, "x".repeat(5_000) + "END"), EVENT, 10_000, context());
+
+    assert.equal(findings?.length, 2_000);
+    assert.ok(findings?.endsWith("END"));
+  });
+
+  it("names findings it was not given, so an empty exit 1 still wakes someone with a reason", async () => {
+    assert.equal(await checkCommand(exiting(1, ""), EVENT, 10_000, context()), "the check exited 1 and printed nothing");
+  });
+
+  it("rejects any other exit, a missing program or the timeout: the check itself broke", async () => {
+    await assert.rejects(() => checkCommand(exiting(2, "usage"), EVENT, 10_000, context()), /ended with exit 2/);
+    await assert.rejects(() => checkCommand(["definitely-not-a-program-xyz"], EVENT, 10_000, context()), /could not start/);
+    await assert.rejects(() => checkCommand("sleep 10", EVENT, 300, context()), /timed out after 0\.3s/);
   });
 });

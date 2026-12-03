@@ -48,6 +48,18 @@ describe("handlers", () => {
     assert.deepEqual(handler?.actions[1], { kind: "run", command: ["./notify.sh", "{{reason}}"], timeoutMs: 5_000 });
   });
 
+  it("reads a check in each form a run takes, so its exit 1 is read as findings rather than a broken workflow", () => {
+    const [handler] = handlers(`
+  iteration_done:
+    - do:
+        - check: ./review.sh
+        - check: { command: [./review.sh, "{{head}}"], timeout_seconds: 1800 }
+`);
+
+    assert.deepEqual(handler?.actions[0], { kind: "check", command: "./review.sh", timeoutMs: 60_000 });
+    assert.deepEqual(handler?.actions[1], { kind: "check", command: ["./review.sh", "{{head}}"], timeoutMs: 1_800_000 });
+  });
+
   it("reads the three ways to answer", () => {
     const [recommended, first, chosen] = handlers(`
   needs_answer:
@@ -83,7 +95,7 @@ describe("handlers", () => {
 
   it("refuses a handler with no actions, an action it does not know, two actions in one item, and an unknown agent", () => {
     assert.throws(() => handlers("  iteration_done:\n    - when: {}"), /\.do: expected an action or a list of actions/);
-    assert.throws(() => handlers("  iteration_done:\n    - do: { explode: true }"), /expected one action: answer, reply, run, use, stop, yield/);
+    assert.throws(() => handlers("  iteration_done:\n    - do: { explode: true }"), /expected one action: answer, reply, run, check, use, stop, yield/);
     assert.throws(() => handlers("  iteration_done:\n    - do: { stop: true, run: x }"), /expected one action/);
     assert.throws(() => handlers("  iteration_done:\n    - do: { use: { harness: gpt } }"), /use\.harness: expected one of claude, devin, opencode, got "gpt"/);
   });
