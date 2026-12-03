@@ -3,7 +3,8 @@ import { allHold, render } from "./conditions.ts";
 import type { AgentChoice } from "./agent-choice.ts";
 import type { Question } from "./agent-dialect.ts";
 import type { Answer } from "./mailbox.ts";
-import type { Action, AnswerChoice, Handler } from "./workflow-handlers.ts";
+import { answersFirst, givesAnswer, yieldTemplate, type Action, type AnswerChoice, type Handler } from "./workflow-handlers.ts";
+import { messageOf } from "./error-message.ts";
 
 /** What the engine does to the world; the loop supplies the real ones, a test supplies fakes. */
 export interface EnginePorts {
@@ -51,13 +52,14 @@ export class WorkflowEngine {
 
   /** Whether the plan answers a question or a reply, so a watching orchestrator need not. */
   static answers(plan: Plan): boolean {
-    return plan.handler.actions.some((action) => action.kind === "answer" || action.kind === "reply");
+    return givesAnswer(plan.handler);
   }
 
   /** The reason a handler gives for ending the iteration, for the one event whose handler may. */
   yieldReason(event: LoopEvent): string | null {
-    const action = this.plan(event)?.handler.actions.find((candidate) => candidate.kind === "yield");
-    return action?.kind === "yield" ? render(action.reason, event) : null;
+    const plan = this.plan(event);
+    const template = plan === null ? null : yieldTemplate(plan.handler);
+    return template === null ? null : render(template, event);
   }
 
   /**
@@ -66,9 +68,7 @@ export class WorkflowEngine {
    * a poll interval. Everything else (a command may take a minute) goes on in the background.
    */
   start(event: LoopEvent, plan: Plan): Promise<void> {
-    const isAnswer = (action: Action): boolean => action.kind === "answer" || action.kind === "reply";
-    const answers = plan.handler.actions.filter(isAnswer);
-    const rest = plan.handler.actions.filter((action) => !isAnswer(action));
+    const { answers, rest } = answersFirst(plan.handler);
     const written = this.perform(answers, event, plan);
     const running = written.then(() => this.perform(rest, event, plan)).then(() => this.applied(event, plan)).finally(() => this.pending.delete(running));
     this.pending.add(running);
@@ -85,7 +85,7 @@ export class WorkflowEngine {
       try {
         await this.apply(action, event, handler, answer);
       } catch (error) {
-        await this.ports.emit({ type: "workflow_error", event: event.type, handler: handler.name, action: action.kind, error: String((error as Error).message ?? error) });
+        await this.ports.emit({ type: "workflow_error", event: event.type, handler: handler.name, action: action.kind, error: messageOf(error) });
       }
     }
   }
@@ -133,7 +133,8 @@ const RECOMMENDED = /\(recommended\)/i;
 
 /** `recommended` applies only where the agent marked an option so; an unmarked question is left to the orchestrator. */
 function pick(question: Question, choice: AnswerChoice): string | null {
-  if (choice === "recommended") return question.options.find((option) => RECOMMENDED.test(option.label))?.label ?? null;
-  if (choice === "first") return question.options[0]?.label ?? null;
-  return question.options.find((option) => choice.choose.test(option.label))?.label ?? null;
+  const labels = question.options.map((option) => option.label);
+  if (choice === "recommended") return labels.find((label) => RECOMMENDED.test(label)) ?? null;
+  if (choice === "first") return labels[0] ?? null;
+  return labels.find((label) => choice.choose.test(label)) ?? null;
 }

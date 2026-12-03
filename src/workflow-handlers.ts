@@ -26,6 +26,31 @@ export type Handler = {
   actions: Action[];
 };
 
+function isAnswer(action: Action): boolean {
+  return action.kind === "answer" || action.kind === "reply";
+}
+
+/**
+ * Whether the handler answers the question or the reply its event asks for, so nobody else need.
+ *
+ * @example
+ * givesAnswer(handler); // true for a needs_answer handler with an `answer` action
+ */
+export function givesAnswer(handler: Handler): boolean {
+  return handler.actions.some(isAnswer);
+}
+
+/** The handler's answer and reply actions, then its other actions, each in the order the workflow wrote them. */
+export function answersFirst(handler: Handler): { answers: Action[]; rest: Action[] } {
+  return { answers: handler.actions.filter(isAnswer), rest: handler.actions.filter((action) => !isAnswer(action)) };
+}
+
+/** The reason template of the handler's `yield`, or null when it does not end the iteration. */
+export function yieldTemplate(handler: Handler): string | null {
+  const action = handler.actions.find((candidate) => candidate.kind === "yield");
+  return action?.kind === "yield" ? action.reason : null;
+}
+
 const ACTIONS = ["answer", "reply", "run", "check", "use", "stop", "yield"] as const;
 /** The one event each of these may be used on: the loop reads their result, so they mean nothing elsewhere. */
 const ONLY_ON: Record<string, EventName> = { answer: "needs_answer", reply: "needs_reply", yield: "rate_limited" };

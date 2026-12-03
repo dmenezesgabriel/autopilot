@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { answersFirst, givesAnswer, yieldTemplate } from "./workflow-handlers.ts";
 import { parseWorkflow } from "./workflow.ts";
 
 const handlers = (on: string) => parseWorkflow(`version: 1\non:\n${on}`, "w.yaml").handlers;
@@ -98,5 +99,36 @@ describe("handlers", () => {
     assert.throws(() => handlers("  iteration_done:\n    - do: { explode: true }"), /expected one action: answer, reply, run, check, use, stop, yield/);
     assert.throws(() => handlers("  iteration_done:\n    - do: { stop: true, run: x }"), /expected one action/);
     assert.throws(() => handlers("  iteration_done:\n    - do: { use: { harness: gpt } }"), /use\.harness: expected one of claude, devin, opencode, got "gpt"/);
+  });
+});
+
+describe("what a handler does", () => {
+  const [replies] = handlers(`
+  needs_reply:
+    - do:
+        - run: ["notify-send", "first"]
+        - reply: "Continue."
+        - stop: true
+`);
+  const [yields] = handlers(`
+  rate_limited:
+    - do:
+        - yield: "limited until {{wakeAt}}"
+`);
+
+  it("says whether it answers its event, so nobody else need", () => {
+    assert.equal(replies !== undefined && givesAnswer(replies), true);
+    assert.equal(yields !== undefined && givesAnswer(yields), false);
+  });
+
+  it("puts its answer or reply before its other actions, keeping the written order of each", () => {
+    const split = replies === undefined ? null : answersFirst(replies);
+    assert.deepEqual(split?.answers.map((action) => action.kind), ["reply"]);
+    assert.deepEqual(split?.rest.map((action) => action.kind), ["run", "stop"]);
+  });
+
+  it("gives the reason template of its yield, or null when it has none", () => {
+    assert.equal(yields === undefined ? undefined : yieldTemplate(yields), "limited until {{wakeAt}}");
+    assert.equal(replies === undefined ? undefined : yieldTemplate(replies), null);
   });
 });
