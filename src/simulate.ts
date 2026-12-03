@@ -1,6 +1,6 @@
 import type { LoopEvent } from "./event-registry.ts";
 import type { Workflow } from "./workflow.ts";
-import { WorkflowEngine } from "./workflow-engine.ts";
+import { WorkflowEngine, type Plan } from "./workflow-engine.ts";
 
 export type HandlerTally = {
   handler: string;
@@ -45,16 +45,22 @@ export function simulate(events: LoopEvent[], workflow: Workflow): Simulation {
   for (const event of events) {
     const plan = engine.plan(event);
     const wakes = (workflow.wake as readonly string[]).includes(event.type);
+    const answered = plan !== null && WorkflowEngine.answers(plan);
     if (wakes) wakeUps += 1;
-    if (plan !== null) tally(tallies, plan.handler.name, plan.handler.event).matched += 1;
-    if (plan !== null && WorkflowEngine.answers(plan)) {
-      if (wakes) answeredByWorkflow += 1;
-      tally(tallies, plan.handler.name, plan.handler.event).answered += 1;
-      asks.set(String(event["id"]), { plan: plan.answer, handler: plan.handler.name });
-    }
+    if (wakes && answered) answeredByWorkflow += 1;
+    if (plan !== null) recordPlan(tallies, asks, plan, String(event["id"]), answered);
     compareWithActual(event, asks, tallies);
   }
   return { events: events.length, wakeUps, answeredByWorkflow, handlers: [...tallies.values()] };
+}
+
+/** Counts a handler's match and, for one that answers, remembers its answer to compare with the one given. */
+function recordPlan(tallies: Map<string, HandlerTally>, asks: Map<string, { plan: string[] | null; handler: string }>, plan: Plan, id: string, answered: boolean): void {
+  const row = tally(tallies, plan.handler.name, plan.handler.event);
+  row.matched += 1;
+  if (!answered) return;
+  row.answered += 1;
+  asks.set(id, { plan: plan.answer, handler: plan.handler.name });
 }
 
 function compareWithActual(event: LoopEvent, asks: Map<string, { plan: string[] | null; handler: string }>, tallies: Map<string, HandlerTally>): void {

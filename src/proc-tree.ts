@@ -108,21 +108,27 @@ export function descendantArgv(
   entries: ReadonlyMap<number, ProcEntry>,
 ): Set<string> | null {
   if (!entries.has(rootPid)) return null;
-  const children = new Map<number, number[]>();
-  for (const entry of entries.values()) {
-    const list = children.get(entry.ppid) ?? [];
-    list.push(entry.pid);
-    children.set(entry.ppid, list);
-  }
+  const children = childrenOf(entries);
   const argv = new Set<string>();
   const queue = [...(children.get(rootPid) ?? [])];
   for (let pid = queue.shift(); pid !== undefined; pid = queue.shift()) {
     const entry = entries.get(pid);
     if (!entry) continue;
-    if (entry.state !== "Z") {
-      for (const word of entry.argv) argv.add(word);
-    }
+    // A zombie's argv is gone, but its children still run and are walked.
     queue.push(...(children.get(pid) ?? []));
+    if (entry.state === "Z") continue;
+    for (const word of entry.argv) argv.add(word);
   }
   return argv;
+}
+
+/** Each pid's children, by parent pid. */
+function childrenOf(entries: ReadonlyMap<number, ProcEntry>): Map<number, number[]> {
+  const children = new Map<number, number[]>();
+  for (const entry of entries.values()) {
+    const siblings = children.get(entry.ppid) ?? [];
+    siblings.push(entry.pid);
+    children.set(entry.ppid, siblings);
+  }
+  return children;
 }

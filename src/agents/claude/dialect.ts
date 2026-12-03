@@ -111,8 +111,11 @@ function formContent(
   fields.forEach(([key, field], index) => {
     const answer = answers[index] ?? "";
     const offered = optionsOf(field).some((option) => option.const === answer);
-    if (offered) content[key] = field.type === "array" ? [answer] : answer;
-    else if (answer !== "") content[`${key}${CUSTOM_ANSWER_SUFFIX}`] = answer;
+    if (offered) {
+      content[key] = field.type === "array" ? [answer] : answer;
+      return;
+    }
+    if (answer !== "") content[`${key}${CUSTOM_ANSWER_SUFFIX}`] = answer;
   });
   return content;
 }

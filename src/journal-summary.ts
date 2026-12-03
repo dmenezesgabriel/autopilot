@@ -177,14 +177,7 @@ function commandKey(event: JournalEvent): string {
 function applyAskEvent(summary: JournalSummary, event: JournalEvent): void {
   const open = summary.open;
   const id = String(event["id"] ?? "");
-  if (open && (event.type === "needs_answer" || event.type === "needs_reply")) {
-    const kind = event.type === "needs_answer" ? "question" : "reply";
-    const questions = kind === "question" ? askedQuestionsOf(event["questions"]) : [];
-    open.pending.push({ id, kind, since: event.at, overdue: false, questions });
-  }
-  if (open && event.type === "needs_answer_overdue") {
-    for (const ask of open.pending) if (ask.id === id) ask.overdue = true;
-  }
+  if (open) trackPending(open, event, id);
   const how = DECISION_EVENTS[event.type];
   if (!how) return;
   if (open) open.pending = open.pending.filter((ask) => ask.id !== id);
@@ -195,6 +188,18 @@ function applyAskEvent(summary: JournalSummary, event: JournalEvent): void {
     answer: event["answer"] ?? null,
     why: typeof event["why"] === "string" ? event["why"] : null,
   });
+}
+
+/** A question or reply the open iteration now waits on, or one it has waited on too long. */
+function trackPending(open: OpenIteration, event: JournalEvent, id: string): void {
+  if (event.type === "needs_answer" || event.type === "needs_reply") {
+    const kind = event.type === "needs_answer" ? "question" : "reply";
+    const questions = kind === "question" ? askedQuestionsOf(event["questions"]) : [];
+    open.pending.push({ id, kind, since: event.at, overdue: false, questions });
+    return;
+  }
+  if (event.type !== "needs_answer_overdue") return;
+  for (const ask of open.pending) if (ask.id === id) ask.overdue = true;
 }
 
 function askedQuestionsOf(raw: unknown): AskedQuestion[] {
