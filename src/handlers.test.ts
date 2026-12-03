@@ -1,3 +1,4 @@
+import type { LoopEvent } from "./event-registry.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { ActivityLedger } from "./activity-ledger.ts";
@@ -6,7 +7,7 @@ import type { Question } from "./agent-dialect.ts";
 import type { ExitPlanOptions } from "./agent-profile.ts";
 import { CLAUDE_PROFILE } from "./agents/claude/profile.ts";
 import { DEVIN_PROFILE } from "./agents/devin/profile.ts";
-import type { LoopEvent } from "./mailbox.ts";
+
 import { CallRecorder } from "./testing/call-recorder.ts";
 import { FakeClock } from "./testing/fake-mailbox.ts";
 import {

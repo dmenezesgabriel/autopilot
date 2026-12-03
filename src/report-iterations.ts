@@ -1,5 +1,4 @@
-import { ITERATION_OUTCOME, LOOP_END, type IterationOutcome, type LoopEnd } from "./event-registry.ts";
-import type { LoopEvent } from "./mailbox.ts";
+import { ITERATION_OUTCOME, LOOP_END, type IterationOutcome, type LoopEnd, type LoopEvent } from "./event-registry.ts";
 
 /** How an iteration ended, as the registry words it, or "open" when the journal has no ending for it. */
 export type Outcome = IterationOutcome | "open";

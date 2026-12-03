@@ -1,6 +1,7 @@
+import type { LoopEvent } from "./event-registry.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { LoopEvent } from "./mailbox.ts";
+
 import { buildReport, formatReport } from "./report.ts";
 import { iterationsOf, limitWaitsOf, restartsOf } from "./report-iterations.ts";
 import type { TranscriptStats } from "./transcript-stats.ts";

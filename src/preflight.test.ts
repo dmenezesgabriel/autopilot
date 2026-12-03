@@ -1,3 +1,4 @@
+import type { LoopEvent } from "./event-registry.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -13,7 +14,7 @@ import {
   type ProcEntry,
 } from "./preflight.ts";
 import { nextBacklogRow } from "./backlog-source.ts";
-import type { LoopEvent } from "./mailbox.ts";
+
 import { FakeClock } from "./testing/fake-mailbox.ts";
 import { assertContains, assertPartial } from "./testing/assertions.ts";
 

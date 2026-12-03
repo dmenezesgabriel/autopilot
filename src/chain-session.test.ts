@@ -1,8 +1,9 @@
+import type { LoopEvent } from "./event-registry.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { AgentChoice } from "./agent-choice.ts";
 import { ChainSession, type ChoiceApplier, type RotationStore } from "./chain-session.ts";
-import type { LoopEvent } from "./mailbox.ts";
+
 import type { RateLimitVerdict } from "./rate-limit.ts";
 import { keyOf, markLimited, type FallbackChain, type RotationState } from "./rotation.ts";
 

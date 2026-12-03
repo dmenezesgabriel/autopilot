@@ -1,4 +1,5 @@
-import type { AnswerFile, LoopEvent, MailboxFiles } from "./mailbox.ts";
+import type { LoopEvent } from "./event-registry.ts";
+import type { AnswerFile, MailboxFiles } from "./mailbox.ts";
 import { WorkflowEngine } from "./workflow-engine.ts";
 
 /**

@@ -1,9 +1,9 @@
+import type { LoopEvent } from "./event-registry.ts";
 import { readdir, readFile, readlink } from "node:fs/promises";
 import { cpus, loadavg } from "node:os";
 import type { Clock } from "./clock.ts";
 import { hintFor, isWrapper, type WrapperRule } from "./process-wrapper.ts";
 import type { LeftoverRule } from "./workflow.ts";
-import type { LoopEvent } from "./mailbox.ts";
 
 export type HostReadings = {
   load1: number;

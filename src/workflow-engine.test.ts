@@ -1,7 +1,8 @@
+import type { LoopEvent } from "./event-registry.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { AgentChoice } from "./agent-choice.ts";
-import type { Answer, AnswerFile, LoopEvent, MailboxFiles } from "./mailbox.ts";
+import type { Answer, AnswerFile, MailboxFiles } from "./mailbox.ts";
 import { parseWorkflow } from "./workflow.ts";
 import { WorkflowEngine, type EnginePorts } from "./workflow-engine.ts";
 import { WorkflowMailboxFiles } from "./workflow-hook.ts";

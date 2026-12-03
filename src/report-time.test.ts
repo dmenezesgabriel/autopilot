@@ -1,6 +1,7 @@
+import type { LoopEvent } from "./event-registry.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { LoopEvent } from "./mailbox.ts";
+
 import { formatReport, type Report } from "./report.ts";
 import { timeSplitOf } from "./report-time.ts";
 

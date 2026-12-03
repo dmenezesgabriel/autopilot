@@ -1,7 +1,7 @@
+import type { LoopEvent } from "./event-registry.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { allHold, holds, parseCondition, placeholdersIn, render, valuesAt } from "./conditions.ts";
-import type { LoopEvent } from "./mailbox.ts";
 
 const REPLY: LoopEvent = { type: "needs_reply", id: "r1", why: "no_commit", lastMessage: "I will wait for the host to calm", waitedMs: 700000 };
 const ASK: LoopEvent = {

@@ -1,3 +1,6 @@
+/** One journaled event: its registered `type` and the fields that type names. */
+export type LoopEvent = { type: string; [detail: string]: unknown };
+
 /**
  * Every event the loop journals, with the fields a workflow can match on and what the event means. One
  * declaration: `autopilot events` prints it, a workflow naming an event outside it is refused, and a test

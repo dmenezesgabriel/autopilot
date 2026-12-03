@@ -1,6 +1,5 @@
 import { open, stat } from "node:fs/promises";
-import type { EventName } from "./event-registry.ts";
-import type { LoopEvent } from "./mailbox.ts";
+import type { EventName, LoopEvent } from "./event-registry.ts";
 
 /**
  * Whether a journal line is one a watching orchestrator should be woken for: its type is in the wake list

@@ -1,4 +1,4 @@
-import type { LoopEvent } from "./mailbox.ts";
+import type { LoopEvent } from "./event-registry.ts";
 
 /**
  * Which harness (the agent program the loop drives) runs a session, on which model and at which effort.

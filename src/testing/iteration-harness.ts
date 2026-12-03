@@ -1,9 +1,10 @@
+import type { LoopEvent } from "../event-registry.ts";
 import type { ReplyReason, StopReason } from "../decide.ts";
 import { ActivityLedger } from "../activity-ledger.ts";
 import { CLAUDE_PROFILE } from "../agents/claude/profile.ts";
 import type { IterationDeps } from "../iteration.ts";
 import type { IterationTiming } from "../iteration-timing.ts";
-import type { LoopEvent } from "../mailbox.ts";
+
 import { FakeAgentSession, FakeGit } from "./fake-agent-session.ts";
 import { CallRecorder } from "./call-recorder.ts";
 import { FakeClock } from "./fake-mailbox.ts";

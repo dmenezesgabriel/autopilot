@@ -1,6 +1,7 @@
+import type { LoopEvent } from "./event-registry.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { LoopEvent } from "./mailbox.ts";
+
 import { journalSignals, type SignalJournalDeps } from "./signal-journal.ts";
 
 function harness() {

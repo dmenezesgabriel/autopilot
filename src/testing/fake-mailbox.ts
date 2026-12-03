@@ -1,6 +1,7 @@
+import type { LoopEvent } from "../event-registry.ts";
 import type { TaskOutputReader } from "../background-exit-watcher.ts";
 import type { Clock } from "../clock.ts";
-import type { AnswerFile, LoopEvent, MailboxFiles } from "../mailbox.ts";
+import type { AnswerFile, MailboxFiles } from "../mailbox.ts";
 
 /** In-memory {@link MailboxFiles}: `events` is the log, `answers` plays the orchestrator's answer files. */
 export class FakeMailboxFiles implements MailboxFiles {

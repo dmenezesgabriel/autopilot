@@ -1,6 +1,7 @@
+import type { LoopEvent } from "./event-registry.ts";
 import { resolve } from "node:path";
 import type { GitCli } from "./git-probe.ts";
-import type { LoopEvent, Mailbox } from "./mailbox.ts";
+import type { Mailbox } from "./mailbox.ts";
 import type { RotationState } from "./rotation.ts";
 import type { RunDir } from "./run-dir.ts";
 import type { Workflow } from "./workflow.ts";

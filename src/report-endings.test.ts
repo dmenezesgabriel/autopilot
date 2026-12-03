@@ -1,7 +1,7 @@
+import type { LoopEvent } from "./event-registry.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { iterationsOf, restartsOf } from "./report-iterations.ts";
-import type { LoopEvent } from "./mailbox.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;

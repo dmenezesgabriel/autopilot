@@ -4,11 +4,11 @@ import { relative, resolve } from "node:path";
 import { runDirFor, runDirOf, splitRepo } from "./ctl.ts";
 import { describeChoice } from "./agent-choice.ts";
 import { describeNextSession } from "./next-session.ts";
-import { EVENTS, EVENT_NAMES } from "./event-registry.ts";
+import { EVENTS, EVENT_NAMES, type LoopEvent } from "./event-registry.ts";
 import { requiredValue } from "./flags.ts";
 import { describeGuide } from "./guide.ts";
 import { isIgnoredByGit } from "./git-probe.ts";
-import type { LoopEvent } from "./mailbox.ts";
+
 import { formatSimulation, simulate } from "./simulate.ts";
 import { STARTER_WORKFLOW } from "./starter-workflow.ts";
 import { readWaitCursor, nextWantedLine, writeWaitCursor } from "./wait.ts";

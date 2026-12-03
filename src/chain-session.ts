@@ -1,6 +1,7 @@
+import type { LoopEvent } from "./event-registry.ts";
 import { describeChoice, type AgentChoice } from "./agent-choice.ts";
 import type { LimitResponse, ModelSwitch } from "./iteration.ts";
-import type { LoopEvent } from "./mailbox.ts";
+
 import type { RateLimitVerdict } from "./rate-limit.ts";
 import {
   indexInChain,

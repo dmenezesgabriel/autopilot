@@ -1,10 +1,10 @@
+import type { LoopEvent } from "./event-registry.ts";
 import type { ActivityLedger } from "./activity-ledger.ts";
 import type { Clock } from "./clock.ts";
 import type { AgentHandlers } from "./acp-agent.ts";
 import type { PermissionAsk, Question } from "./agent-dialect.ts";
 import type { ExitPlanOptions } from "./agent-profile.ts";
 import type { AgentSignal } from "./agent-signal.ts";
-import type { LoopEvent } from "./mailbox.ts";
 
 const PLAN_PREVIEW_CHARS = 400;
 

@@ -1,3 +1,4 @@
+import type { LoopEvent } from "./event-registry.ts";
 import type { ActivityLedger } from "./activity-ledger.ts";
 import type { Clock } from "./clock.ts";
 import {
@@ -12,7 +13,7 @@ import type { PromptBlock } from "./acp-agent.ts";
 import type { AgentChoice } from "./agent-choice.ts";
 import { ChannelClosedError, RpcError } from "./json-rpc.ts";
 import type { LimitProbe } from "./limit-probe.ts";
-import type { LoopEvent } from "./mailbox.ts";
+
 import type { AgentError, RateLimitVerdict } from "./rate-limit.ts";
 import type { IterationTiming } from "./iteration-timing.ts";
 

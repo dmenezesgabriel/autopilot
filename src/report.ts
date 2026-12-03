@@ -1,4 +1,4 @@
-import type { LoopEvent } from "./mailbox.ts";
+import type { LoopEvent } from "./event-registry.ts";
 import {
   iterationsOf,
   limitWaitsOf,

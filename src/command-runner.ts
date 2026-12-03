@@ -1,5 +1,5 @@
+import type { LoopEvent } from "./event-registry.ts";
 import { spawn, type ChildProcess } from "node:child_process";
-import type { LoopEvent } from "./mailbox.ts";
 
 export type RunContext = { repoRoot: string; runDir: string };
 

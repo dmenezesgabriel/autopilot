@@ -1,4 +1,4 @@
-import type { LoopEvent } from "./mailbox.ts";
+import type { LoopEvent } from "./event-registry.ts";
 
 /** What the agent was waiting for while no turn was open, in the order that wins when a gap shows several. */
 export type IdleKind = "limit" | "human" | "background" | "other";

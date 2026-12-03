@@ -1,4 +1,4 @@
-import type { LoopEvent } from "./mailbox.ts";
+import type { LoopEvent } from "./event-registry.ts";
 import { asObject, fail, onlyKeys, regex } from "./shape.ts";
 
 export type Scalar = string | number | boolean | null;

@@ -1,11 +1,10 @@
+import type { LoopEvent } from "./event-registry.ts";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { ensurePrivateDir } from "./private-dir.ts";
 import { join } from "node:path";
 import type { Clock } from "./clock.ts";
 import type { Question } from "./agent-dialect.ts";
 import type { ReplyReason } from "./decide.ts";
-
-export type LoopEvent = { type: string; [detail: string]: unknown };
 
 /** One label per question, or free text for a reply. */
 export type Answer = string[] | string;

@@ -1,7 +1,8 @@
+import type { LoopEvent } from "./event-registry.ts";
 import { allHold, render } from "./conditions.ts";
 import type { AgentChoice } from "./agent-choice.ts";
 import type { Question } from "./agent-dialect.ts";
-import type { Answer, LoopEvent } from "./mailbox.ts";
+import type { Answer } from "./mailbox.ts";
 import type { Action, AnswerChoice, Handler } from "./workflow-handlers.ts";
 
 /** What the engine does to the world; the loop supplies the real ones, a test supplies fakes. */

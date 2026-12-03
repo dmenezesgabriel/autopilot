@@ -1,3 +1,4 @@
+import type { LoopEvent } from "./event-registry.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -10,7 +11,6 @@ import {
   type ChoiceOverride,
   type HarnessDefaults,
 } from "./agent-choice.ts";
-import type { LoopEvent } from "./mailbox.ts";
 
 const CLAUDE: AgentChoice = { agent: "claude", model: null, effort: null };
 const DEVIN_HIGH: AgentChoice = { agent: "devin", model: "swe-2-high", effort: "high" };
