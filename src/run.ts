@@ -32,8 +32,24 @@ import { DEFAULT_WORKFLOW_FILE, loadWorkflow } from "./workflow.ts";
 import { WorkflowEngine } from "./workflow-engine.ts";
 import { WorkflowMailboxFiles } from "./workflow-hook.ts";
 import { closeDoneOrders } from "./loop-orders.ts";
+import type { LoopEvent } from "./event-registry.ts";
 
 const MINUTE = 60_000;
+
+/** What `run`'s flags say; null or absent where a flag is not given. */
+export type RunArguments = {
+  repoRoot: string;
+  workflowPath: string;
+  /** True when `--workflow` named the file, so a missing one is an error instead of the defaults. */
+  workflowRequired: boolean;
+  runDir: string | null;
+  promptFile: string | null;
+  harness: string | null;
+  agentCommand: string | null;
+  model: string | null;
+  effort: string | null;
+  planFollowUp: string | null;
+};
 
 /**
  * Flags: `--repo <dir>` (default: cwd), `--workflow <file>` (default: autopilot.yaml in the repo,
@@ -41,9 +57,9 @@ const MINUTE = 60_000;
  * workflow, which outranks the default), `--harness <name>` (`--agent` is the same flag), `--model <id>`, `--effort <value>` and
  * `--agent-command <path>` (each outranks the workflow's `harness` and `harnesses`, one field at a time;
  * given any of the first three the loop writes them to `choice.json`, where `autopilot use` also writes
- * and where `use --reset` removes them),  * `--plan-follow-up <command>` (outranks the workflow; default: none).
+ * and where `use --reset` removes them), and `--plan-follow-up <command>` (outranks the workflow; default: none).
  */
-export function parseArguments(argv: string[], cwd: string) {
+export function parseArguments(argv: string[], cwd: string): RunArguments {
   const flag = (name: string): string | undefined => {
     const at = argv.indexOf(name);
     return at === -1 ? undefined : argv[at + 1];
@@ -215,19 +231,29 @@ async function recordInterrupted(context: LoopContext): Promise<void> {
 }
 
 /** The loop's journal, with the workflow in front of it: every event passes the engine on its way in. */
-function workflowFiles(runDir: RunDir, repoRoot: string, workflowHandlers: LoopContext["workflow"]["handlers"]) {
+function workflowFiles(
+  runDir: RunDir,
+  repoRoot: string,
+  workflowHandlers: LoopContext["workflow"]["handlers"],
+): { files: WorkflowMailboxFiles; engine: WorkflowEngine } {
   const inner = new DirectoryMailboxFiles(runDir.path, () => new Date().toISOString());
-  const holder: { files?: WorkflowMailboxFiles } = {};
+  // The engine journals through the files that wrap it, so its own events pass the workflow like any other;
+  // they exist only once the engine does, and the engine emits nothing before an event reaches it.
+  let files: WorkflowMailboxFiles | undefined;
+  const emitThroughFiles = (event: LoopEvent): Promise<void> => {
+    if (files === undefined) throw new Error(`the workflow engine emitted ${event.type} before the journal that wraps it existed`);
+    return files.appendEvent(event);
+  };
   const engine = new WorkflowEngine(workflowHandlers, {
     writeAnswer: (id, answer, why) => runDir.writeAnswer(id, answer, why),
     writeChoice: (choice) => runDir.writeChoice(choice),
     requestStop: () => runDir.requestStop(),
     run: (command, event, timeoutMs) => runCommand(command, event, timeoutMs, { repoRoot, runDir: runDir.path }),
     check: (command, event, timeoutMs) => checkCommand(command, event, timeoutMs, { repoRoot, runDir: runDir.path }),
-    emit: (event) => (holder.files as WorkflowMailboxFiles).appendEvent(event),
+    emit: emitThroughFiles,
   });
-  holder.files = new WorkflowMailboxFiles(inner, engine);
-  return { files: holder.files, engine };
+  files = new WorkflowMailboxFiles(inner, engine);
+  return { files, engine };
 }
 
 export async function main(argv: string[]): Promise<number> {

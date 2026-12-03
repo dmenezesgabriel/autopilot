@@ -20,7 +20,14 @@ export const TIMING: IterationTiming = {
   watchEveryMs: 60_000,
 };
 
-export function build(turnsFor: (parts: Parts) => Array<() => StopReason | Promise<StopReason>>) {
+/** An iteration's dependencies wired to fakes, with the fakes themselves for a test to script and inspect. */
+export type Built = Parts & {
+  deps: IterationDeps;
+  agent: FakeAgentSession;
+  askReply: CallRecorder<[ReplyReason, string], Promise<string>>;
+};
+
+export function build(turnsFor: (parts: Parts) => Array<() => StopReason | Promise<StopReason>>): Built {
   const ledger = new ActivityLedger();
   const clock = new FakeClock();
   const git = new FakeGit();
