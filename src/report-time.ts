@@ -71,65 +71,72 @@ function kindOfGap(gap: Span, marks: Marks): IdleKind {
 }
 
 function marksOf(events: LoopEvent[]): Marks {
-  const marks: Marks = { limits: [], awaiting: [], asks: [] };
-  const open = new Map<string, number>();
-  for (const event of events) mark(marks, open, event);
-  return marks;
+  const collector = new MarkCollector();
+  for (const event of events) collector.add(event);
+  return collector.marks;
 }
 
-/** Records one event's mark; `open` holds each unanswered ask's start, by its id. */
-function mark(marks: Marks, open: Map<string, number>, event: LoopEvent): void {
-  const ms = atMs(event);
-  const id = String(event["id"]);
-  if (event.type === "rate_limited") {
-    marks.limits.push(ms);
-    return;
-  }
-  if (event.type === "awaiting_work") {
-    marks.awaiting.push(ms);
-    return;
-  }
-  if (ASKS.has(event.type)) {
-    open.set(id, ms);
-    return;
-  }
-  const askedMs = open.get(id);
-  if (!ANSWERED.has(event.type) || askedMs === undefined) return;
-  marks.asks.push({ startMs: askedMs, endMs: ms });
-  open.delete(id);
-}
+/** Collects the journal's marks; an ask is a span from its question to its answer, so it is held open until answered. */
+class MarkCollector {
+  readonly marks: Marks = { limits: [], awaiting: [], asks: [] };
+  private readonly askedAt = new Map<string, number>();
 
-/** An iteration seen started and not yet closed, and the first preflight wait since the last one closed. */
-type WindowScan = {
-  windows: Window[];
-  current: { startMs: number; heldMs: number; events: LoopEvent[] } | null;
-  firstWaitMs: number | null;
-};
+  add(event: LoopEvent): void {
+    const ms = atMs(event);
+    const id = String(event["id"]);
+    if (event.type === "rate_limited") {
+      this.marks.limits.push(ms);
+      return;
+    }
+    if (event.type === "awaiting_work") {
+      this.marks.awaiting.push(ms);
+      return;
+    }
+    if (ASKS.has(event.type)) {
+      this.askedAt.set(id, ms);
+      return;
+    }
+    const askedMs = this.askedAt.get(id);
+    if (!ANSWERED.has(event.type) || askedMs === undefined) return;
+    this.marks.asks.push({ startMs: askedMs, endMs: ms });
+    this.askedAt.delete(id);
+  }
+}
 
 /** The iterations that ended in a commit, each with its turns and the time preflight held it back before it began. */
 function windowsOf(events: LoopEvent[]): Window[] {
-  const scan: WindowScan = { windows: [], current: null, firstWaitMs: null };
-  for (const event of events) scanWindow(scan, event);
-  return scan.windows;
+  const scanner = new WindowScanner();
+  for (const event of events) scanner.add(event);
+  return scanner.windows;
 }
 
-function scanWindow(scan: WindowScan, event: LoopEvent): void {
-  const ms = atMs(event);
-  if (event.type === "preflight_wait" && scan.firstWaitMs === null) scan.firstWaitMs = ms;
-  if (event.type === "iteration_started") {
-    scan.current = { startMs: ms, heldMs: scan.firstWaitMs === null ? 0 : ms - scan.firstWaitMs, events: [] };
-    scan.firstWaitMs = null;
-    return;
+/** Follows iterations through the journal: the one open now, and the first preflight wait since the last one closed. */
+class WindowScanner {
+  readonly windows: Window[] = [];
+  private current: { startMs: number; heldMs: number; events: LoopEvent[] } | null = null;
+  private firstWaitMs: number | null = null;
+
+  add(event: LoopEvent): void {
+    const ms = atMs(event);
+    if (event.type === "preflight_wait" && this.firstWaitMs === null) this.firstWaitMs = ms;
+    if (event.type === "iteration_started") {
+      this.current = { startMs: ms, heldMs: this.firstWaitMs === null ? 0 : ms - this.firstWaitMs, events: [] };
+      this.firstWaitMs = null;
+      return;
+    }
+    if (this.current === null) return;
+    if (!CLOSERS.has(event.type)) {
+      this.current.events.push(event);
+      return;
+    }
+    this.close(this.current, event, ms);
   }
-  if (scan.current === null) return;
-  if (!CLOSERS.has(event.type)) {
-    scan.current.events.push(event);
-    return;
+
+  private close(open: { startMs: number; heldMs: number; events: LoopEvent[] }, event: LoopEvent, ms: number): void {
+    if (event.type === "iteration_done") this.windows.push({ startMs: open.startMs, endMs: ms, heldMs: open.heldMs, turns: turnsOf(open.events, ms) });
+    this.current = null;
+    this.firstWaitMs = null;
   }
-  const { startMs, heldMs, events } = scan.current;
-  if (event.type === "iteration_done") scan.windows.push({ startMs, endMs: ms, heldMs, turns: turnsOf(events, ms) });
-  scan.current = null;
-  scan.firstWaitMs = null;
 }
 
 /** Each turn runs from its start to the next end, or to the next start (or the iteration's end) when it has none. */
