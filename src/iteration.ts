@@ -298,7 +298,8 @@ async function approvePlan(deps: IterationDeps): Promise<Next> {
  * Waits for a usage limit to lift. Sleeping to the agent's reset time wastes the wait when the login is
  * moved to another account minutes later.
  * With a probe it asks every `limitProbeMs` whether the account is usable and stops waiting at the
- * first yes; the reset time stays the upper bound, and a probe that cannot tell changes nothing.
+ * first yes; the reset time stays the upper bound, and a probe that cannot tell changes nothing but is
+ * journaled once, so a broken probe does not pass for a long limit.
  */
 async function waitForLimit(
   deps: IterationDeps,
@@ -321,14 +322,20 @@ async function sleepUntilUsable(
   probe: LimitProbe,
   wakeAtMs: number,
 ): Promise<void> {
+  let toldUnknown = false;
   for (;;) {
     const remaining = wakeAtMs - deps.clock.now();
     if (remaining <= 0) return;
     await deps.clock.sleep(Math.min(deps.timing.limitProbeMs, remaining));
-    if ((await probe.usable()) === true) {
+    const reading = await probe.read();
+    if (reading.kind === "usable") {
       await deps.emit({ type: "limit_cleared", early: wakeAtMs > deps.clock.now() });
       return;
     }
+    // Once per wait: a probe that cannot tell would otherwise say so every minute, or never at all.
+    if (reading.kind !== "unknown" || toldUnknown) continue;
+    toldUnknown = true;
+    await deps.emit({ type: "limit_probe_unknown", why: reading.why });
   }
 }
 

@@ -85,6 +85,7 @@ export const EVENTS = {
   model_switched: { kind: "telemetry", fields: ["from", "to", "why"], means: "The session moved to another choice of its harness without ending: why `limit` is the previous one hitting a usage limit, `limit_lifted` a preferred one's mark expiring" },
   model_switch_failed: { act: "Check the model named in `error` against what the harness offers and fix `limits.fallback.chain` in the workflow; the iteration goes on or yields by itself, and the refused model is tried again after `retry_after_minutes`.", kind: "alert", wake: true, fields: ["to", "error"], means: "The agent refused to switch the running session to a chain element; the session stays where it is" },
   limit_cleared: { kind: "progress", fields: ["early"], means: "The probe saw the account usable again" },
+  limit_probe_unknown: { kind: "alert", wake: false, fields: ["why"], means: "The limit probe could not tell whether the account is usable (`why` says what it saw), so this wait runs to the agent's reset time; said once per wait" },
   preflight_wait: { kind: "telemetry", fields: ["reason"], means: "A new session is held back: a busy host or a leftover process" },
   agent_choice_changed: { kind: "telemetry", fields: ["from", "to"], means: "The next session uses a new agent, model or effort" },
   agent_choice_invalid: { act: "Fix it with `autopilot use <harness> [--model <id>] [--effort <value>]` or `autopilot use --reset`.", kind: "alert", wake: true, fields: ["error"], means: "choice.json could not be read; the current choice stays" },
