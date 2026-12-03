@@ -1,4 +1,4 @@
-import { runCtl } from "./ctl.ts";
+import { isCtlCommand, runCtl } from "./ctl.ts";
 import { isEntryPoint } from "./entry-point.ts";
 import { main as runLoop } from "./run.ts";
 import { events, guide, init, pending, readVersion, simulateCommand, validate, waitCommand, watch } from "./workflow-commands.ts";
@@ -30,8 +30,6 @@ usage: autopilot <command> [--repo <dir>] ...
 
 --repo <dir> names the repository (default: the current directory); its autopilot.yaml says everything else.`;
 
-const CTL_COMMANDS = new Set(["status", "answer", "reply", "use", "stop", "report", "service", "order", "orders"]);
-
 /** Routes a command line to its command; the exit code is the loop's own for `run`, 0 or 1 otherwise. */
 export async function cli(argv: string[]): Promise<number> {
   const [command = "", ...rest] = argv;
@@ -39,7 +37,7 @@ export async function cli(argv: string[]): Promise<number> {
   if (command === "watch") return watchUntilInterrupted(rest);
   if (command === "wait") return waitUntilInterrupted(rest);
   const print = (text: string): number => (console.log(text), 0);
-  if (CTL_COMMANDS.has(command)) return print(await runCtl(argv));
+  if (isCtlCommand(command)) return print(await runCtl(argv));
   if (command === "validate") return print(await validate(rest));
   if (command === "events") return print(events(rest));
   if (command === "init") return print(await init(rest));

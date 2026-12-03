@@ -202,37 +202,72 @@ export async function service(action: string, repoRoot: string, runArguments: st
   return `wrote ${join(dir, name)}\nstop any loop started by hand in ${repoRoot} first (one loop per run directory), then:\n  systemctl --user daemon-reload && systemctl --user enable --now ${name}\nto keep it down across a reboot after \`ctl stop\`: systemctl --user disable ${name}`;
 }
 
-/** The operator commands: status, answer, reply, use, stop, report and service. */
+/** One operator command line, after the flags every command shares were taken off. */
+type CtlInvocation = {
+  context: RunContext;
+  repoRoot: string;
+  /** The `--workflow` flag as given, or null. */
+  workflow: string | null;
+  /** The command's name and its own arguments. */
+  argv: string[];
+};
+
+function unknownCommand(argv: string[]): Error {
+  return new Error(`unknown or incomplete command "${argv.join(" ")}"\n${USAGE}`);
+}
+
+async function use({ context, argv }: CtlInvocation): Promise<string> {
+  if (argv[1] !== "--reset") {
+    await context.runDir.writeChoice(useArguments(argv.slice(1)));
+    return (await nextSessionLines(context)).join("\n");
+  }
+  const had = (await context.runDir.readChoice().catch(() => ({}))) !== null;
+  await context.runDir.clearChoice();
+  return [had ? "override removed" : "no override was set", ...(await nextSessionLines(context))].join("\n");
+}
+
+function answerOf(kind: AnswerRequest["kind"]): (invocation: CtlInvocation) => Promise<string> {
+  return async ({ context, argv }) => {
+    const [, id, ...rest] = argv;
+    const { values, why } = splitWhy(rest);
+    if (!id || values.length === 0) throw unknownCommand(argv);
+    return giveAnswer(context.runDir, { id, kind, values }, why);
+  };
+}
+
+/** Every operator command; a new one is one entry here, and `autopilot <name>` routes to it. */
+const CTL_COMMANDS: Record<string, (invocation: CtlInvocation) => Promise<string>> = {
+  status: ({ context, repoRoot }) => status(context, repoRoot),
+  answer: answerOf("question"),
+  reply: answerOf("reply"),
+  use,
+  stop: ({ context }) => stop(context.runDir),
+  order: ({ context, argv }) => orderCommand(context.runDir.path, argv.slice(1)),
+  orders: ({ context }) => listOrders(context.runDir.path),
+  report: ({ context, repoRoot, argv }) => report(context.runDir, repoRoot, argv.includes("--json")),
+  service: ({ repoRoot, workflow, argv }) =>
+    service(argv[1] ?? "", repoRoot, workflow === null ? argv.slice(2) : ["--workflow", resolve(repoRoot, workflow), ...argv.slice(2)]),
+};
+
+/** Whether `autopilot <name>` is an operator command, run by {@link runCtl}. */
+export function isCtlCommand(name: string): boolean {
+  return Object.hasOwn(CTL_COMMANDS, name);
+}
+
+/**
+ * Runs one operator command against the run directory the repository's workflow names.
+ *
+ * @example
+ * await runCtl(["stop", "--repo", "."]); // "stop requested: the loop (pid 4242) exits after this iteration"
+ */
 export async function runCtl(args: string[]): Promise<string> {
   const { repoRoot, rest: afterRepo } = splitRepo(args, process.cwd());
   const { workflow, rest: afterWorkflow } = splitWorkflow(afterRepo);
   const { runDir: runDirFlag, rest: argv } = splitRunDir(afterWorkflow);
   const context = await runContextFor(repoRoot, workflow, runDirFlag);
-  const { runDir } = context;
-  const [command, id, ...rest] = argv;
-  if (command === "service") return service(id ?? "", repoRoot, workflow === null ? rest : ["--workflow", resolve(repoRoot, workflow), ...rest]);
-  if (command === "report") return report(runDir, repoRoot, argv.includes("--json"));
-  if (command === "status") return status(context, repoRoot);
-  if (command === "use") {
-    if (argv[1] === "--reset") {
-      const had = (await runDir.readChoice().catch(() => ({}))) !== null;
-      await runDir.clearChoice();
-      const lines = await nextSessionLines(context);
-      return [had ? "override removed" : "no override was set", ...lines].join("\n");
-    }
-    const choice = useArguments(argv.slice(1));
-    await runDir.writeChoice(choice);
-    return (await nextSessionLines(context)).join("\n");
-  }
-  if (command === "stop") return stop(runDir);
-  if (command === "order") return orderCommand(runDir.path, argv.slice(1));
-  if (command === "orders") return listOrders(runDir.path);
-  const { values, why } = splitWhy(rest);
-  if ((command === "answer" || command === "reply") && id && values.length > 0) {
-    const kind = command === "answer" ? "question" : "reply";
-    return giveAnswer(runDir, { id, kind, values }, why);
-  }
-  throw new Error(
-    `unknown or incomplete command "${argv.join(" ")}"\n${USAGE}`,
-  );
+  const name = argv[0] ?? "";
+  // hasOwn, not a lookup alone: `toString` names no command but finds one on the object's prototype.
+  const command = isCtlCommand(name) ? CTL_COMMANDS[name] : undefined;
+  if (command === undefined) throw unknownCommand(argv);
+  return command({ context, repoRoot, workflow, argv });
 }

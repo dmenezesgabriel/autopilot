@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { runCtl, splitRunDir, splitWhy, splitWorkflow, useArguments } from "./ctl.ts";
+import { isCtlCommand, runCtl, splitRunDir, splitWhy, splitWorkflow, useArguments } from "./ctl.ts";
 
 describe("splitWhy", () => {
   it("leaves the arguments alone when no reason is given", () => {
@@ -322,5 +322,22 @@ describe("operator commands while the workflow does not read", () => {
     assert.deepEqual(splitRunDir(["stop", "--run-dir", "x"]), { runDir: "x", rest: ["stop"] });
     assert.deepEqual(splitRunDir(["stop"]), { runDir: null, rest: ["stop"] });
     assert.throws(() => splitRunDir(["stop", "--run-dir"]), /--run-dir needs a run directory, got none/);
+  });
+});
+
+describe("the operator commands", () => {
+  it("routes each operator command, and nothing else, to runCtl", () => {
+    for (const name of ["status", "answer", "reply", "use", "stop", "order", "orders", "report", "service"]) assert.ok(isCtlCommand(name), name);
+    for (const name of ["run", "watch", "toString", "constructor", ""]) assert.equal(isCtlCommand(name), false, name);
+  });
+
+  it("refuses an unknown command and an answer with nothing to answer, naming the usage", async () => {
+    const repo = await mkdtemp(join(tmpdir(), "ctl-unknown-"));
+    try {
+      await assert.rejects(() => runCtl(["toString", "--repo", repo]), /unknown or incomplete command "toString"\nusage:/);
+      await assert.rejects(() => runCtl(["answer", "q1", "--repo", repo]), /unknown or incomplete command "answer q1"/);
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+    }
   });
 });
