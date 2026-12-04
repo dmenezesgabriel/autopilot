@@ -167,6 +167,23 @@ describe("a second loop in the same repository", () => {
   });
 });
 
+describe("a process a session leaves running", () => {
+  it("is stopped when the session ends, though it detached from the agent, and the journal names it", async () => {
+    const result = await run({
+      workflow: "",
+      // The pid goes to the harness's own state directory beside the repository, so the commit stays clean.
+      sessions: [{ plan: "Ship R-1.", work: `setsid sleep 300 >/dev/null 2>&1 & echo $! > "$PWD-state/leftover.pid"; ${SHIP_R1}` }],
+      files: ONE_ROW,
+    });
+
+    const stopped = result.events.find((event) => event["type"] === "session_leftovers_stopped");
+    const pid = Number(await result.state("leftover.pid"));
+    assert.match(String(stopped?.["processes"]), new RegExp(`^${pid} sleep 300`));
+    assert.throws(() => process.kill(pid, 0), /ESRCH/, "the detached sleeper no longer runs");
+    assert.deepEqual(result.commits, ["ship R-1"]);
+  });
+});
+
 describe("`autopilot stop`", () => {
   it("lets the iteration in progress finish, then exits 0 without starting the next row", async () => {
     const result = await run({

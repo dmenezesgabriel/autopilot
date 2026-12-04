@@ -25,6 +25,7 @@ import { askOrchestratorTool } from "./ask-tool.ts";
 import { McpToolServer } from "./mcp-http-server.ts";
 import { openOrdersOf } from "./loop-orders.ts";
 import { ordersPrompt, type Order } from "./orders.ts";
+import { newSessionMark, ProcfsSessionProcesses, REAP_TIMING, reapSession, SESSION_MARK } from "./session-reaper.ts";
 
 const BACKGROUND_POLL_MS = 10_000;
 
@@ -101,6 +102,8 @@ type Session = {
   probeShellExits: (() => Promise<void>) | null;
   /** The `ask_orchestrator` tool server, for a harness whose own question tool reaches nobody; null otherwise. */
   askServer: McpToolServer | null;
+  /** The mark every process of this session carries, so what it leaves running can be found and ended. */
+  mark: string;
 };
 
 function askServerOf(context: LoopContext): McpToolServer {
@@ -115,12 +118,13 @@ function askServerOf(context: LoopContext): McpToolServer {
  */
 function openSession(context: LoopContext, choice: SessionChoice): Session {
   const stamp = new Date().toISOString().replaceAll(":", "-");
+  const mark = newSessionMark(context.runDir.path);
   const spawned = spawnAcpAgent(
     context.repoRoot,
     join(context.runDir.path, `acp-${stamp}.jsonl`),
     choice.command,
     choice.profile.launchArgs,
-    choice.profile.launchEnv(process.env),
+    { ...choice.profile.launchEnv(process.env), [SESSION_MARK]: mark },
   );
   const ledger = new ActivityLedger();
   const handlers = buildHandlers({
@@ -148,6 +152,7 @@ function openSession(context: LoopContext, choice: SessionChoice): Session {
       ? () => probeShellExits(spawned, ledger, handlers)
       : null,
     askServer: choice.profile.questionsByTool ? askServerOf(context) : null,
+    mark,
   };
 }
 
@@ -299,6 +304,7 @@ export async function runSession(
     session.watcher.stopAll();
     await session.spawned.stop();
     await session.askServer?.stop();
+    await reapSession(session.mark, { processes: new ProcfsSessionProcesses(), clock: systemClock, timing: REAP_TIMING, emit: context.emit });
   }
 }
 

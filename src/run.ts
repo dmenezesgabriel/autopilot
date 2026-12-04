@@ -34,6 +34,7 @@ import { WorkflowEngine } from "./workflow-engine.ts";
 import { WorkflowMailboxFiles } from "./workflow-hook.ts";
 import { closeDoneOrders } from "./loop-orders.ts";
 import type { LoopEvent } from "./event-registry.ts";
+import { ProcfsSessionProcesses, reapSession, runDirMarks, STARTUP_REAP_TIMING } from "./session-reaper.ts";
 
 const MINUTE = 60_000;
 
@@ -146,6 +147,7 @@ function preflightDeps(context: LoopContext): PreflightDeps {
     emit: context.emit,
     recheckMs: MINUTE,
     repeatReportMs: 10 * MINUTE,
+    stuckAfterMs: 30 * MINUTE,
   };
 }
 
@@ -310,6 +312,7 @@ export async function main(argv: string[]): Promise<number> {
       planFollowUp: planFollowUpOf(context),
     });
     await recordInterrupted(context);
+    await reapSession(runDirMarks(runDir.path), { processes: new ProcfsSessionProcesses(), clock: systemClock, timing: STARTUP_REAP_TIMING, emit: context.emit });
     return await runLoop(context, choice);
   } finally {
     // A command the workflow started on the last event (a page on loop_halted) must not be cut off by exiting.

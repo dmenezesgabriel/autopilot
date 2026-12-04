@@ -205,6 +205,7 @@ class FakeHost {
       },
       recheckMs: 60_000,
       repeatReportMs: 10 * 60_000,
+      stuckAfterMs: 30 * 60_000,
     };
   }
 }
@@ -257,6 +258,47 @@ describe("waitUntilReady", () => {
       host.events.length >= 3,
       `expected 3 or more events, saw ${host.events.length}`,
     );
+  });
+
+  it("wakes the orchestrator once when one cause holds a session back past the limit", async () => {
+    const host = new FakeHost();
+    host.procs = [{ pid: 42, cwd: REPO, cmdline: "qemu-system-x86_64 -avd test" }];
+    const clock = new FakeClock((now) => {
+      if (now >= 3 * 60 * 60_000) host.procs = [];
+    });
+
+    assert.equal((await waitUntilReady(host.deps(clock))).kind, "ready");
+
+    const stuck = host.events.filter((event) => event.type === "preflight_stuck");
+    assert.equal(stuck.length, 1, "said once for the cause, not once per recheck");
+    assertPartial(stuck[0], { minutes: 30 });
+    assertContains(String(stuck[0]?.["reason"]), "42 qemu-system-x86_64");
+  });
+
+  it("does not wake the orchestrator for a wait shorter than the limit", async () => {
+    const host = new FakeHost();
+    host.readings = { ...CALM, load1: 18 };
+    const clock = new FakeClock((now) => {
+      if (now >= 29 * 60_000) host.readings = CALM;
+    });
+
+    await waitUntilReady(host.deps(clock));
+
+    assert.deepEqual(host.events.filter((event) => event.type === "preflight_stuck"), []);
+  });
+
+  it("counts the limit again for a new cause", async () => {
+    const host = new FakeHost();
+    host.readings = { ...CALM, load1: 18 };
+    const clock = new FakeClock((now) => {
+      if (now >= 20 * 60_000) host.readings = CALM;
+      if (now >= 20 * 60_000) host.procs = [{ pid: 42, cwd: REPO, cmdline: "qemu-system-x86_64 -avd test" }];
+      if (now >= 40 * 60_000) host.procs = [];
+    });
+
+    await waitUntilReady(host.deps(clock));
+
+    assert.deepEqual(host.events.filter((event) => event.type === "preflight_stuck"), [], "20 minutes of load, then 20 of a leftover: neither held 30");
   });
 
   it("reports an empty backlog instead of starting a session", async () => {

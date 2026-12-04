@@ -89,6 +89,8 @@ export const EVENTS = {
   limit_cleared: { kind: "progress", fields: ["early"], means: "The probe saw the account usable again" },
   limit_probe_unknown: { kind: "alert", wake: false, fields: ["why"], means: "The limit probe could not tell whether the account is usable (`why` says what it saw), so this wait runs to the agent's reset time; said once per wait" },
   preflight_wait: { kind: "telemetry", fields: ["reason"], means: "A new session is held back: a busy host or a leftover process" },
+  preflight_stuck: { act: "Read `reason`: end the processes it names, fix the backlog source, or free the host. The loop starts the next session by itself once the cause is gone.", kind: "alert", wake: true, fields: ["reason", "minutes"], means: "One cause has held a new session back for `minutes` minutes; said once per cause" },
+  session_leftovers_stopped: { kind: "alert", wake: false, fields: ["processes", "killed"], means: "A finished session left processes running; the loop ended them after a grace (`processes`), SIGKILL for those that outlived SIGTERM (`killed`)" },
   agent_choice_changed: { kind: "telemetry", fields: ["from", "to"], means: "The next session uses a new agent, model or effort" },
   agent_choice_invalid: { act: "Fix it with `autopilot use <harness> [--model <id>] [--effort <value>]` or `autopilot use --reset`.", kind: "alert", wake: true, fields: ["error"], means: "choice.json could not be read; the current choice stays" },
   agent_signal: { kind: "telemetry", fields: ["method", "params", "cause"], means: "A vendor notification nobody has read yet" },

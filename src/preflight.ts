@@ -127,6 +127,8 @@ export type PreflightDeps = {
   emit(event: LoopEvent): Promise<void>;
   recheckMs: number;
   repeatReportMs: number;
+  /** A wait on one cause this long wakes the orchestrator. */
+  stuckAfterMs: number;
 };
 
 export type PreflightResult =
@@ -147,16 +149,30 @@ async function readRow(deps: PreflightDeps): Promise<RowReading> {
   }
 }
 
-/** Says why a session waits once per cause, again when the cause changes or goes stale, then sleeps one recheck. */
+/**
+ * Says why a session waits once per cause, again when the cause changes or goes stale, then sleeps one
+ * recheck. A cause that holds past `stuckAfterMs` wakes the orchestrator, once: a wait is telemetry, and
+ * a loop held for hours by something nobody ends would otherwise sit silent.
+ */
 function waitingReporter(deps: PreflightDeps): (blocker: Blocker) => Promise<void> {
   let reportedKind = "";
   let reportedAt = -Infinity;
+  let heldSince = deps.clock.now();
+  let alerted = false;
   return async (blocker) => {
-    const stale = deps.clock.now() - reportedAt >= deps.repeatReportMs;
-    if (blocker.kind !== reportedKind || stale) {
+    const now = deps.clock.now();
+    if (blocker.kind !== reportedKind) {
+      heldSince = now;
+      alerted = false;
+    }
+    if (blocker.kind !== reportedKind || now - reportedAt >= deps.repeatReportMs) {
       reportedKind = blocker.kind;
-      reportedAt = deps.clock.now();
+      reportedAt = now;
       await deps.emit({ type: "preflight_wait", reason: blocker.reason });
+    }
+    if (!alerted && now - heldSince >= deps.stuckAfterMs) {
+      alerted = true;
+      await deps.emit({ type: "preflight_stuck", reason: blocker.reason, minutes: Math.round((now - heldSince) / 60_000) });
     }
     await deps.clock.sleep(deps.recheckMs);
   };
