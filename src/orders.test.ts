@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { OrderBook, ordersDone, ordersPrompt, ORDER_TRAILER } from "./orders.ts";
+import { newOrdersPrompt, OrderBook, ordersDone, ordersPrompt, ORDER_TRAILER } from "./orders.ts";
 
 let dir = "";
 const NOW = new Date("2026-12-03T20:00:00Z");
@@ -118,5 +118,15 @@ describe("ordersPrompt", () => {
 
   it("is nothing when no order is open", () => {
     assert.equal(ordersPrompt([]), null);
+  });
+});
+
+describe("newOrdersPrompt", () => {
+  it("says the orders arrived during the session and keeps the closing rule and the list", () => {
+    const text = newOrdersPrompt([{ id: 7, text: "Add the relaunch step.", openedAt: NOW.toISOString() }]);
+
+    assert.match(text, /^New orders from the orchestrator, opened while you worked\./);
+    assert.match(text, new RegExp(`\`${ORDER_TRAILER}: <number>\``));
+    assert.match(text, /- 7: Add the relaunch step\.$/);
   });
 });

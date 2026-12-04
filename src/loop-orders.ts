@@ -1,28 +1,12 @@
 import { messageOf } from "./error-message.ts";
 import type { LoopContext } from "./loop-context.ts";
-import { OrderBook, ORDER_TRAILER, ordersDone, type Order } from "./orders.ts";
+import { OrderBook, ORDER_TRAILER, ordersDone } from "./orders.ts";
 
 /**
- * The loop's two steps with orders: giving a session the open ones, and closing the ones an iteration's
- * commits say they completed. Neither may end the loop: orders it cannot read are journaled as
- * `orders_unreadable` for the orchestrator, and the session runs without them, as a corrupt
- * `rotation.json` counts as no marks.
+ * Closing the orders an iteration's commits say they completed (giving them is `SessionOrders`). It may not
+ * end the loop: trailers or orders it cannot read are journaled as `orders_unreadable` for the orchestrator,
+ * as a corrupt `rotation.json` counts as no marks.
  */
-
-/**
- * The orders a new session is given, or none when they cannot be read.
- *
- * @example
- * const orders = await openOrdersOf(context); // [{ id: 2, text: "Name the files you read.", openedAt: "…" }]
- */
-export async function openOrdersOf(context: LoopContext): Promise<Order[]> {
-  try {
-    return await new OrderBook(context.runDir.path).openOrders();
-  } catch (error) {
-    await context.emit({ type: "orders_unreadable", error: messageOf(error) });
-    return [];
-  }
-}
 
 /**
  * Closes each open order that a commit since `from` names in its `Order-Done` trailer, and journals the close;

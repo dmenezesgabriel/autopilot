@@ -127,10 +127,27 @@ export function ordersDone(trailers: OrderTrailer[]): Array<{ id: number; commit
  */
 export function ordersPrompt(orders: Order[]): string | null {
   if (orders.length === 0) return null;
+  return ["Open orders from the orchestrator. Each binds until it is closed.", ...orderLines(orders)].join("\n");
+}
+
+/**
+ * The orders opened while a session ran, for the next prompt the loop sends it. Without this a new order
+ * waited for the next session: three of one repository's orders waited 217 to 608 minutes (2026-12-04).
+ *
+ * @example
+ * newOrdersPrompt([{ id: 7, text: "Add the relaunch step.", openedAt: "…" }]); // "New orders … - 7: Add the relaunch step."
+ */
+export function newOrdersPrompt(orders: Order[]): string {
   return [
-    "Open orders from the orchestrator. Each binds until it is closed. When a commit of yours completes one, end that commit's message",
-    `with a trailer line \`${ORDER_TRAILER}: <number>\`, one per order it completes, after a blank line, and say in the body what shows it done.`,
+    "New orders from the orchestrator, opened while you worked. Each binds from now until it is closed, as the orders you were given at the start do.",
+    ...orderLines(orders),
+  ].join("\n");
+}
+
+function orderLines(orders: Order[]): string[] {
+  return [
+    `When a commit of yours completes one, end that commit's message with a trailer line \`${ORDER_TRAILER}: <number>\`, one per order it completes, after a blank line, and say in the body what shows it done.`,
     "Never add the trailer for an order the commit does not complete. An order you cannot complete now stays open: say why in your last message.",
     ...orders.map((order) => `- ${order.id}: ${order.text}`),
-  ].join("\n");
+  ];
 }

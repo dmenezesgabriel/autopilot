@@ -39,6 +39,8 @@ export interface IterationDeps {
   askReply(why: ReplyReason, lastMessage: string): Promise<string>;
   emit(event: LoopEvent): Promise<void>;
   openingPrompt: PromptBlock[];
+  /** Orders opened since the session was last given any, as prompt text, or null; asked before every prompt after the opening one. */
+  newOrders(): Promise<string | null>;
   /** Command (for example a slash-command skill) the approved plan is sent under; null leaves plan approval to the agent's own exit. */
   planFollowUp: string | null;
   /**
@@ -151,8 +153,14 @@ export async function runIteration(
     rounds = roundsAfter(rounds, decision);
     const next = chained ?? (await act(deps, decision, head));
     if ("outcome" in next) return next.outcome;
-    prompt = next.prompt;
+    prompt = withText(next.prompt, await deps.newOrders());
   }
+}
+
+/** The prompt with one more text block after it, or the prompt as it is when there is no text. */
+function withText(prompt: PromptBlock[], text: string | null): PromptBlock[] {
+  if (text === null) return prompt;
+  return [...prompt, { type: "text", text }];
 }
 
 /** How many times this iteration has asked the agent for a reply, and how many errors in a row it has retried. */

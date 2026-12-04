@@ -49,6 +49,7 @@ export function build(turnsFor: (parts: Parts) => Array<() => StopReason | Promi
       events.push(event);
     },
     openingPrompt: [{ type: "text", text: "run the task" }],
+    newOrders: async () => null,
     planFollowUp: null,
     planEndsWithTurn: false,
     timing: TIMING,

@@ -2,7 +2,7 @@ import { OrderBook, type CloseOutcome } from "./orders.ts";
 
 /**
  * `autopilot order <text>` opens an order and `autopilot order close <number> [--why <evidence>]` closes one;
- * the next session is given every order still open. Neither needs the loop to be running.
+ * a running session is given an order at the next prompt the loop sends it, and every new session is given every order still open. Neither needs the loop to be running.
  *
  * @example
  * await orderCommand(".autopilot-run", ["Fix", "DEF-201", "first."]); // "opened order 1"

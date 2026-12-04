@@ -47,6 +47,30 @@ describe("orders in a running loop", () => {
     assert.equal(result.exitCode, 0);
   });
 
+  // An order used to wait for the next session: three of one repository's orders waited 217 to 608 minutes while the
+  // running session passed turn boundaries where the loop was prompting it anyway (2026-12-04).
+  it("gives an order opened mid-session to that session's next prompt, once, and journals it", async () => {
+    const result = await runLoop({
+      workflow: "",
+      beforeStart: async (dir) => void (await autopilot(dir, "order", "Fix DEF-201 first.")),
+      sessions: [{ plan: "Ship R-1.", silentFirstTurn: "I will wait for my job.", work: shipRow("R-1", null, "ship R-1") }],
+      during: async (live) => {
+        const asked = await live.waitForEvent("needs_reply");
+        await live.cli("order", "Add the relaunch step.");
+        await live.cli("reply", String(asked["id"]), "Your job is still running; wait for it in this turn.");
+      },
+    });
+    results.push(result);
+
+    const prompts = (await result.state("prompts-1.log")).split(/\n(?=New orders from the orchestrator)/);
+    assert.equal(prompts.length, 2, "the new order is given exactly once");
+    assert.match(prompts[1] ?? "", /^New orders from the orchestrator, opened while you worked\.[\s\S]*- 2: Add the relaunch step\./);
+    assert.doesNotMatch(prompts[1] ?? "", /- 1: Fix DEF-201/);
+    const given = result.events.filter((event) => event["type"] === "orders_given");
+    assert.deepEqual(given.map((event) => event["ids"]), [[2]]);
+    assert.equal(result.exitCode, 0);
+  });
+
   // Devin appends its own sign-off paragraph after the worker's message, and git reads trailers only from the
   // last paragraph, so `Order-Done` there was never seen and two orders stayed open (a live loop, 2026-12-04).
   it("closes the order even when the harness appends its own sign-off paragraph after the trailer", async () => {

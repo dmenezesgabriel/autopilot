@@ -23,8 +23,8 @@ import { liveArgvOf, nodeProcfs } from "./proc-tree.ts";
 import { spawnAcpAgent, type SpawnedAgent } from "./spawn-agent.ts";
 import { askOrchestratorTool } from "./ask-tool.ts";
 import { McpToolServer } from "./mcp-http-server.ts";
-import { openOrdersOf } from "./loop-orders.ts";
-import { ordersPrompt, type Order } from "./orders.ts";
+import { OrderBook, ordersPrompt, type Order } from "./orders.ts";
+import { SessionOrders } from "./session-orders.ts";
 import { newSessionMark, ProcfsSessionProcesses, REAP_TIMING, reapSession, SESSION_MARK } from "./session-reaper.ts";
 import { MarkedTurnCensus } from "./turn-census.ts";
 
@@ -235,6 +235,7 @@ async function iterationDepsOf(
   { agent, ledger, probeShellExits, mark }: Session,
 ): Promise<IterationDeps> {
   const walk = chainSessionOf(context, choice, agent);
+  const sessionOrders = new SessionOrders(new OrderBook(context.runDir.path), context.emit);
   return {
     agent,
     ledger,
@@ -242,11 +243,8 @@ async function iterationDepsOf(
     clock: systemClock,
     askReply: (why, last) => context.mailbox.askReply(why, last),
     emit: context.emit,
-    openingPrompt: await openingPrompt(
-      promptFileOf(context),
-      context.workflow.rules,
-      await openOrdersOf(context),
-    ),
+    openingPrompt: await openingPrompt(promptFileOf(context), context.workflow.rules, await sessionOrders.opening()),
+    newOrders: () => sessionOrders.news(),
     planFollowUp: planFollowUpOf(context),
     planEndsWithTurn: choice.profile.exitPlan === null,
     timing: choice.profile.timing,
