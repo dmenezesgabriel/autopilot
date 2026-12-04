@@ -38,6 +38,8 @@ export interface IterationDeps {
   askReply(why: ReplyReason, lastMessage: string): Promise<string>;
   emit(event: LoopEvent): Promise<void>;
   openingPrompt: PromptBlock[];
+  /** Set when the session was reopened after the loop died: the mode it was in (null: it never left plan mode) and HEAD when its iteration began. */
+  resumedAt: { mode: string | null; head: string } | null;
   /** Command (for example a slash-command skill) the approved plan is sent under; null leaves plan approval to the agent's own exit. */
   planFollowUp: string | null;
   /**
@@ -120,9 +122,11 @@ export async function runIteration(
   deps: IterationDeps,
 ): Promise<IterationOutcome> {
   const { agent, ledger, git } = deps;
-  await agent.setMode(PLAN_MODE);
-  ledger.mode = PLAN_MODE;
-  const headBefore = await git.head();
+  // A reopened session goes on in the mode it was killed in, and counts commits from where its iteration began.
+  const startMode = deps.resumedAt?.mode ?? PLAN_MODE;
+  await agent.setMode(startMode);
+  ledger.mode = startMode;
+  const headBefore = deps.resumedAt?.head ?? (await git.head());
   let prompt = deps.openingPrompt;
   let rounds: Rounds = { replyRounds: 0, errorRetries: 0 };
   for (;;) {

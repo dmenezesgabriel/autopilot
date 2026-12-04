@@ -36,6 +36,8 @@ export type OpenIteration = {
   n: number;
   row: string;
   startedAt: string;
+  /** HEAD when the iteration started; empty for a journal that predates it. */
+  head: string;
   sessionId: string | null;
   /** What the session really runs on, as the agent read it back; null for a journal that predates it. */
   ranOn: AgentChoice | null;
@@ -118,6 +120,7 @@ function applyIterationEvent(
       n,
       row: String(event["row"] ?? ""),
       startedAt: event.at,
+      head: String(event["head"] ?? ""),
       sessionId: null,
       ranOn: null,
       mode: null,

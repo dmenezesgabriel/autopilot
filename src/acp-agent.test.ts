@@ -440,3 +440,32 @@ describe("AcpAgent session/new", () => {
   });
 });
 
+
+describe("AcpAgent.loadSession", () => {
+  const MODEL_OPTION = { id: "model", category: "model", currentValue: "default-model", options: [{ value: "default-model" }, { value: "big" }] };
+
+  it("reopens the session by id, ignores the history the agent replays, and reads its options again", async () => {
+    const { channel, agent, onSignal } = connect();
+
+    const loading = agent.loadSession("s-1", "/repo");
+    channel.deliver({ method: "session/update", params: { sessionId: "s-1", update: { sessionUpdate: "agent_message_chunk" } } });
+    channel.deliver({ id: 1, result: { configOptions: [MODEL_OPTION] } });
+    await loading;
+    channel.deliver({ method: "session/update", params: { sessionId: "s-1", update: { sessionUpdate: "agent_message_chunk" } } });
+
+    assertPartial(channel.sent[0], { method: "session/load", params: { sessionId: "s-1", cwd: "/repo", mcpServers: [] } });
+    assert.equal(onSignal.calls.length, 1, "only the update after the load answered reached the handlers");
+    assert.equal(agent.currentModel(), "default-model");
+  });
+
+  it("rejects with the agent's answer when it cannot reopen the session, and passes updates on afterwards", async () => {
+    const { channel, agent, onSignal } = connect();
+
+    const loading = agent.loadSession("gone", "/repo");
+    channel.deliver({ id: 1, error: { code: -32603, message: "Session not found" } });
+    await assert.rejects(loading, /Session not found/);
+    channel.deliver({ method: "session/update", params: { sessionId: "x", update: { sessionUpdate: "agent_message_chunk" } } });
+
+    assert.equal(onSignal.calls.length, 1, "a failed load does not leave the agent deaf");
+  });
+});

@@ -21,6 +21,10 @@ export type SessionScript = {
   rateLimit?: { resetsInSeconds?: number; type?: string };
   /** The agent offers these models and runs on `current`; each selection is logged to `models.log`. */
   models?: { current: string; offered: string[] };
+  /** The working turn runs `work`, then never ends. */
+  holdAfterWork?: boolean;
+  /** `session/load` fails for every id, as an agent whose session store is gone. */
+  forgets?: boolean;
 };
 
 export type LoopCase = {

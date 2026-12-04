@@ -35,6 +35,7 @@ import { WorkflowMailboxFiles } from "./workflow-hook.ts";
 import { closeDoneOrders } from "./loop-orders.ts";
 import type { LoopEvent } from "./event-registry.ts";
 import { ProcfsSessionProcesses, reapSession, runDirMarks, STARTUP_REAP_TIMING } from "./session-reaper.ts";
+import { resumableOf, resumeToUse, type Resumable } from "./session-resume.ts";
 
 const MINUTE = 60_000;
 
@@ -169,9 +170,11 @@ async function reloadWorkflow(context: LoopContext): Promise<void> {
 async function runLoop(
   context: LoopContext,
   startingChoice: AgentChoice,
+  interrupted: Resumable | null,
 ): Promise<number> {
   const tracker = new ProgressTracker();
   let current = startingChoice;
+  let resumable = interrupted;
   for (;;) {
     await reloadWorkflow(context);
     const ready = await waitUntilReady(preflightDeps(context));
@@ -181,9 +184,12 @@ async function runLoop(
     }
     current = await refreshChoice(choiceDeps(context), current);
     current = await rotateIfLimited(context, current);
-    const startHead = await context.git.head();
+    // Only the first session after a restart may reopen the one the killed loop left.
+    const resume = await resumeToUse(resumable, ready.row, current.agent, context.emit);
+    resumable = null;
+    const startHead = resume?.head ?? (await context.git.head());
     await context.emit({ type: "iteration_started", row: ready.row, head: startHead });
-    const outcome = await runSession(context, sessionChoice(context, current));
+    const outcome = await runSession(context, sessionChoice(context, current), resume);
     await context.emit({ type: `iteration_${outcome.kind}`, ...outcome });
     await closeDoneOrders(context, startHead);
     const verdict = tracker.record(outcome);
@@ -219,10 +225,14 @@ async function rotateIfLimited(
   return pick.choice;
 }
 
-/** A previous loop died mid-iteration: say so in the journal, so the unfinished work is not forgotten. */
-async function recordInterrupted(context: LoopContext): Promise<void> {
-  const { open } = summarizeJournal(await context.runDir.readEvents());
-  if (!open) return;
+/**
+ * A previous loop died mid-iteration: say so in the journal, so the unfinished work is not forgotten, and
+ * return its session for the next one to reopen.
+ */
+async function recordInterrupted(context: LoopContext): Promise<Resumable | null> {
+  const events = await context.runDir.readEvents();
+  const { open } = summarizeJournal(events);
+  if (!open) return null;
   await context.emit({
     type: "iteration_interrupted",
     n: open.n,
@@ -231,6 +241,7 @@ async function recordInterrupted(context: LoopContext): Promise<void> {
     pending: open.pending.map((ask) => ask.id),
     running: open.running,
   });
+  return resumableOf(open, events);
 }
 
 /** The loop's journal, with the workflow in front of it: every event passes the engine on its way in. */
@@ -311,9 +322,9 @@ export async function main(argv: string[]): Promise<number> {
       ...choice,
       planFollowUp: planFollowUpOf(context),
     });
-    await recordInterrupted(context);
+    const interrupted = await recordInterrupted(context);
     await reapSession(runDirMarks(runDir.path), { processes: new ProcfsSessionProcesses(), clock: systemClock, timing: STARTUP_REAP_TIMING, emit: context.emit });
-    return await runLoop(context, choice);
+    return await runLoop(context, choice, interrupted);
   } finally {
     // A command the workflow started on the last event (a page on loop_halted) must not be cut off by exiting.
     await context.engine.idle();

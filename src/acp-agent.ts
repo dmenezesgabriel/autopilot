@@ -88,6 +88,8 @@ function optionOf(
 export class AcpAgent {
   private readonly rpc: JsonRpcConnection;
   private sessionId = "";
+  /** Set while `session/load` runs: the agent replays the session's history then, and none of it is new. */
+  private replaying = false;
   private readonly chosen: Record<Choice["key"], ChosenOption | null> = {
     model: null,
     effort: null,
@@ -118,10 +120,33 @@ export class AcpAgent {
       cwd,
       mcpServers,
     })) as { sessionId: string; configOptions?: ConfigOption[] };
-    this.sessionId = reply.sessionId;
-    this.chosen.model = optionOf(reply.configOptions, MODEL);
-    this.chosen.effort = optionOf(reply.configOptions, EFFORT);
+    this.adopt(reply.sessionId, reply.configOptions);
     return this.sessionId;
+  }
+
+  /**
+   * Reopens a session an earlier agent process ran, with its conversation, as ACP's `session/load` does.
+   * The history the agent replays before it answers is not passed on: a command it started back then
+   * would otherwise count as running now. The agent comes back on its default model and mode, so the
+   * caller selects them again. Rejects when the agent cannot reopen it.
+   *
+   * @example
+   * await agent.loadSession("00000000-0000-0000-0000-000000000001", "/repo");
+   */
+  async loadSession(sessionId: string, cwd: string, mcpServers: readonly McpServerRef[] = []): Promise<void> {
+    this.replaying = true;
+    try {
+      const reply = (await this.rpc.request("session/load", { sessionId, cwd, mcpServers })) as { configOptions?: ConfigOption[] } | null;
+      this.adopt(sessionId, reply?.configOptions);
+    } finally {
+      this.replaying = false;
+    }
+  }
+
+  private adopt(sessionId: string, configOptions: ConfigOption[] | undefined): void {
+    this.sessionId = sessionId;
+    this.chosen.model = optionOf(configOptions, MODEL);
+    this.chosen.effort = optionOf(configOptions, EFFORT);
   }
 
   /** The model the new session runs, as the agent reports it; null when it reports no model option. */
@@ -264,6 +289,7 @@ export class AcpAgent {
   }
 
   private notified(method: string, params: unknown): void {
+    if (this.replaying && method === "session/update") return;
     for (const signal of this.dialect.signalsFrom(method, params)) {
       this.handlers.onSignal(signal);
     }

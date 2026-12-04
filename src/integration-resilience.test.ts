@@ -1,9 +1,11 @@
+import { existsSync } from "node:fs";
 import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { runLoop, shipRow, typesOf, type LoopCase, type LoopResult } from "./testing/loop-harness.ts";
+import { waitUntil } from "./testing/assertions.ts";
+import { runLoop, shipRow, typesOf, type LiveLoop, type LoopCase, type LoopResult } from "./testing/loop-harness.ts";
 
 /**
  * What an operator or an orchestrating agent does to a loop that is running, and what happens to a loop
@@ -143,6 +145,61 @@ describe("a loop that dies mid-session", () => {
     assert.ok(types.indexOf("iteration_interrupted") > types.indexOf("iteration_started"));
     assert.equal(types.filter((type) => type === "iteration_started").length, 2);
     assert.equal(types.at(-1), "backlog_exhausted");
+    assert.deepEqual(result.commits, ["ship R-1"]);
+  });
+});
+
+describe("a loop restarted on a row its killed session was working", () => {
+  const killedWhileWorking = async (live: LiveLoop): Promise<void> => {
+    await live.waitForEvent("plan_approved");
+    await live.kill("SIGKILL");
+    const second = await live.startAnother();
+    assert.equal(second.code, 0, second.stderr);
+  };
+
+  it("reopens that session, tells it the turn was cut short, keeps working where it was, and the row ships", async () => {
+    const result = await run({ workflow: APPROVES_PLAN, sessions: [{ plan: "Ship R-1.", hold: true }, { work: SHIP_R1 }], files: ONE_ROW, during: killedWhileWorking });
+
+    const first = result.events.find((event) => event["type"] === "session_started");
+    const resumed = result.events.find((event) => event["type"] === "session_resumed");
+    assert.equal(resumed?.["sessionId"], first?.["sessionId"]);
+    assert.equal(await result.state("loads.log"), `session 2: ${String(first?.["sessionId"])}\n`);
+    const prompt = await result.state("prompts-2.log");
+    assert.match(prompt, /restarted while your last turn was running/);
+    assert.doesNotMatch(prompt, /Ship R-1|backlog/i, "the opening prompt is not sent into a session that already has it");
+    assert.equal(typesOf(result).filter((type) => type === "plan_approved").length, 1, "the reopened session keeps working, it does not plan again");
+    assert.ok(!result.events.some((event) => event["type"] === "mode_changed" && event["mode"] === "default"), "frames the agent replays while loading are not taken for new ones");
+    assert.deepEqual(result.commits, ["ship R-1"]);
+    assert.equal(typesOf(result).at(-1), "backlog_exhausted");
+  });
+
+  it("counts a commit the killed session made toward the reopened iteration, which ends done without another", async () => {
+    const result = await run({
+      workflow: APPROVES_PLAN,
+      sessions: [{ plan: "Ship R-1.", work: `git commit -q --allow-empty -m 'wip R-1' && touch "$PWD-state/committed"`, holdAfterWork: true }, {}, { plan: "Ship R-1.", work: SHIP_R1 }],
+      files: ONE_ROW,
+      during: async (live) => {
+        await live.waitForEvent("plan_approved");
+        await waitUntil(() => assert.ok(existsSync(`${live.dir}-state/committed`)), 30_000);
+        await live.kill("SIGKILL");
+        const second = await live.startAnother();
+        assert.equal(second.code, 0, second.stderr);
+      },
+    });
+
+    const outcomes = typesOf(result).filter((type) => type.startsWith("iteration_") && type !== "iteration_started");
+    assert.deepEqual(outcomes, ["iteration_interrupted", "iteration_done", "iteration_done"]);
+    assert.ok(!result.events.some((event) => event["type"] === "needs_reply"), "the reopened session is not asked for a commit it already made");
+    assert.deepEqual(result.commits, ["wip R-1", "ship R-1"]);
+  });
+
+  it("starts a fresh session on the row, and journals why, when the agent cannot reopen it", async () => {
+    const result = await run({ workflow: APPROVES_PLAN, sessions: [{ plan: "Ship R-1.", hold: true }, { plan: "Ship R-1.", work: SHIP_R1, forgets: true }], files: ONE_ROW, during: killedWhileWorking });
+
+    const failed = result.events.find((event) => event["type"] === "session_resume_failed");
+    assert.match(String(failed?.["error"]), /not found/);
+    assert.ok(!result.events.some((event) => event["type"] === "session_resumed"));
+    assert.equal(typesOf(result).filter((type) => type === "plan_approved").length, 2, "the fresh session plans from the start");
     assert.deepEqual(result.commits, ["ship R-1"]);
   });
 });

@@ -25,6 +25,9 @@ import { askOrchestratorTool } from "./ask-tool.ts";
 import { McpToolServer } from "./mcp-http-server.ts";
 import { openOrdersOf } from "./loop-orders.ts";
 import { ordersPrompt, type Order } from "./orders.ts";
+import { CONTINUE_PROMPT, type Resumable } from "./session-resume.ts";
+import type { McpServerRef } from "./mcp-http-server.ts";
+import { messageOf } from "./error-message.ts";
 import { newSessionMark, ProcfsSessionProcesses, REAP_TIMING, reapSession, SESSION_MARK } from "./session-reaper.ts";
 
 const BACKGROUND_POLL_MS = 10_000;
@@ -196,20 +199,25 @@ async function driveSession(
   context: LoopContext,
   choice: SessionChoice,
   session: Session,
+  resume: Resumable | null,
 ): Promise<IterationOutcome> {
-  await startAgentSession(context, choice, session);
-  return runIteration(await iterationDepsOf(context, choice, session));
+  const resumed = await startAgentSession(context, choice, session, resume);
+  return runIteration(await iterationDepsOf(context, choice, session, resumed));
 }
 
-/** Opens the ACP session on the chosen model and effort and journals what the agent settled on. */
+/**
+ * Opens the ACP session, or reopens `resume`'s, on the chosen model and effort, and journals what the agent
+ * settled on. Returns the resume that took: null when there was none or the agent could not reopen it.
+ */
 async function startAgentSession(
   context: LoopContext,
   choice: SessionChoice,
   { agent, askServer }: Session,
-): Promise<void> {
+  resume: Resumable | null,
+): Promise<Resumable | null> {
   await agent.initialize();
   const mcpServers = askServer === null ? [] : [await askServer.start()];
-  const sessionId = await agent.newSession(context.repoRoot, mcpServers);
+  const { sessionId, resumed } = await openAgentSession(context, agent, mcpServers, resume);
   const model =
     choice.model === null
       ? agent.currentModel()
@@ -225,6 +233,30 @@ async function startAgentSession(
     model,
     effort,
   });
+  return resumed;
+}
+
+/**
+ * Reopens `resume`'s session when the agent can; when it answers that it cannot, says why and opens a new
+ * one, so a lost session store costs the row its context, never the row. A broken channel is not such an
+ * answer and is thrown, as for a new session.
+ */
+async function openAgentSession(
+  context: LoopContext,
+  agent: AcpAgent,
+  mcpServers: McpServerRef[],
+  resume: Resumable | null,
+): Promise<{ sessionId: string; resumed: Resumable | null }> {
+  if (resume === null) return { sessionId: await agent.newSession(context.repoRoot, mcpServers), resumed: null };
+  try {
+    await agent.loadSession(resume.sessionId, context.repoRoot, mcpServers);
+  } catch (error) {
+    if (!(error instanceof RpcError)) throw error;
+    await context.emit({ type: "session_resume_failed", sessionId: resume.sessionId, error: messageOf(error) });
+    return { sessionId: await agent.newSession(context.repoRoot, mcpServers), resumed: null };
+  }
+  await context.emit({ type: "session_resumed", sessionId: resume.sessionId });
+  return { sessionId: resume.sessionId, resumed: resume };
 }
 
 /** What the iteration engine runs on: the session's agent, the workflow's rules and orders, and the chosen profile's behavior. */
@@ -232,6 +264,7 @@ async function iterationDepsOf(
   context: LoopContext,
   choice: SessionChoice,
   { agent, ledger, probeShellExits }: Session,
+  resumed: Resumable | null,
 ): Promise<IterationDeps> {
   const walk = chainSessionOf(context, choice, agent);
   return {
@@ -241,11 +274,11 @@ async function iterationDepsOf(
     clock: systemClock,
     askReply: (why, last) => context.mailbox.askReply(why, last),
     emit: context.emit,
-    openingPrompt: await openingPrompt(
-      promptFileOf(context),
-      context.workflow.rules,
-      await openOrdersOf(context),
-    ),
+    // A reopened session already holds the opening prompt; it is told only that its turn was cut short.
+    openingPrompt: resumed === null
+      ? await openingPrompt(promptFileOf(context), context.workflow.rules, await openOrdersOf(context))
+      : [{ type: "text", text: CONTINUE_PROMPT }],
+    resumedAt: resumed === null ? null : { mode: resumed.mode, head: resumed.head },
     planFollowUp: planFollowUpOf(context),
     planEndsWithTurn: choice.profile.exitPlan === null,
     timing: choice.profile.timing,
@@ -285,10 +318,11 @@ function chainSessionOf(
 export async function runSession(
   context: LoopContext,
   choice: SessionChoice,
+  resume: Resumable | null = null,
 ): Promise<IterationOutcome> {
   const session = openSession(context, choice);
   try {
-    return await driveSession(context, choice, session);
+    return await driveSession(context, choice, session, resume);
   } catch (error) {
     if (error instanceof RpcError) {
       return {

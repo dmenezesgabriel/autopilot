@@ -11,8 +11,14 @@
 //   silentFirstTurn: text                                   first working turn ends with this message and no work
 //   rateLimit: { resetsInSeconds, type }                    first working turn ends on a rejected usage limit
 //   hold: true                                              the working turn never ends, so a test can kill the loop mid-session
+//   holdAfterWork: true                                     the working turn runs `work`, then never ends
 //   models: { current, offered: [id, ...] }                 reports a model option, takes `session/set_config_option` for it (an id it
 //                                                           does not offer is an error reply) and logs each selection to models.log
+//   forgets: true                                           `session/load` fails for every id, as an agent whose session store is gone
+//
+// `session/load` reopens a session an earlier process created (their ids are kept in sessions.log), replays a
+// mode change and a message as real agents replay history, comes back in the agent's default mode, and logs
+// the id to loads.log; an id it never created is an error, as it is for the real agents.
 import { execSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -23,7 +29,7 @@ const countFile = `${state}/count`;
 const n = (existsSync(countFile) ? Number(readFileSync(countFile, "utf8")) : 0) + 1;
 writeFileSync(countFile, String(n));
 const me = scenario[Math.min(n, scenario.length) - 1] ?? {};
-const sessionId = `00000000-0000-0000-0000-${String(n).padStart(12, "0")}`;
+let sessionId = `00000000-0000-0000-0000-${String(n).padStart(12, "0")}`;
 const log = (name, text) => appendFileSync(`${state}/${name}`, `${text}\n`);
 
 let mode = "auto";
@@ -127,7 +133,19 @@ function workTurn() {
     return "end_turn";
   }
   work();
+  if (me.holdAfterWork) return new Promise(() => {});
   return "end_turn";
+}
+
+function loadSession(id, params) {
+  const known = existsSync(`${state}/sessions.log`) && readFileSync(`${state}/sessions.log`, "utf8").split("\n").includes(params.sessionId);
+  if (me.forgets === true || !known) return send({ id, error: { code: -32603, message: `fake agent: session ${params.sessionId} not found` } });
+  sessionId = params.sessionId;
+  cwd = params.cwd ?? cwd;
+  log("loads.log", `session ${n}: ${sessionId}`);
+  update({ sessionUpdate: "current_mode_update", currentModeId: "default" });
+  update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "replayed from the first session" } });
+  return send({ id, result: { modes: { currentModeId: "auto", availableModes: MODES }, configOptions: configOptions() } });
 }
 
 async function onRequest(message) {
@@ -135,8 +153,10 @@ async function onRequest(message) {
   if (method === "initialize") return send({ id, result: INIT });
   if (method === "session/new") {
     cwd = params.cwd ?? cwd;
+    log("sessions.log", sessionId);
     return send({ id, result: { sessionId, modes: { currentModeId: "auto", availableModes: MODES }, configOptions: configOptions() } });
   }
+  if (method === "session/load") return loadSession(id, params);
   if (method === "session/set_config_option") {
     if (params.configId === "mode") setMode(params.value);
     if (params.configId === "model" && me.models !== undefined) {
