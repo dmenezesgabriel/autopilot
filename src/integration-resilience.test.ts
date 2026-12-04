@@ -171,7 +171,9 @@ describe("`autopilot stop`", () => {
   it("lets the iteration in progress finish, then exits 0 without starting the next row", async () => {
     const result = await run({
       workflow: "",
-      sessions: [{ plan: "Ship R-1.", work: `sleep 2; ${shipRow("R-1", "R-2", "ship R-1")}` }, { plan: "Ship R-2.", work: shipRow("R-2", null, "ship R-2") }],
+      // The first row ships only once the stop is on disk: a fixed sleep lost the race when a loaded host
+      // took longer than it to start the `stop` command, and the loop went on to R-2.
+      sessions: [{ plan: "Ship R-1.", work: `until [ -e .run/STOP ]; do sleep 0.1; done; ${shipRow("R-1", "R-2", "ship R-1")}` }, { plan: "Ship R-2.", work: shipRow("R-2", null, "ship R-2") }],
       during: async (live) => {
         await live.waitForEvent("iteration_started");
         await live.cli("stop");
