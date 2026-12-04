@@ -626,3 +626,23 @@ describe("runIteration silence watch", () => {
     assert.equal(agent.cancelCount, 0);
   });
 });
+
+describe("runIteration turn census", () => {
+  it("journals, at each turn's end, the session's processes the turn left running", async () => {
+    const job = { pid: 11, command: "queue make check", startedThisTurn: true };
+    const { deps, events, census } = build((parts) => [
+      () => {
+        parts.census.running = [job];
+        return "end_turn";
+      },
+      commitsInBypass(parts),
+    ]);
+
+    await runIteration(deps);
+
+    const types = events.map((entry) => entry.type);
+    assert.equal(census.begun, 2);
+    assert.deepEqual(events.find((entry) => entry.type === "turn_processes"), { type: "turn_processes", processes: [job] });
+    assert.equal(types[types.indexOf("turn_processes") - 1], "turn_ended");
+  });
+});

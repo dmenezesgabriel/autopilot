@@ -80,7 +80,12 @@ export async function reapSession(prefix: string, deps: ReapDeps): Promise<void>
 
 /** A leftover as the journal names it: its pid and the start of its command line. */
 function describeLeftover({ pid, argv }: MarkedProcess): string {
-  return `${pid} ${argv.join(" ").slice(0, 120)}`;
+  return `${pid} ${commandLineOf(argv)}`;
+}
+
+/** A process's command line as the journal carries it: enough to recognize it, short enough for a journal line. */
+export function commandLineOf(argv: string[]): string {
+  return argv.join(" ").slice(0, 120);
 }
 
 /** The session's processes still alive once none is left or `ms` has passed. */

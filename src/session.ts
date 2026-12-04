@@ -26,6 +26,7 @@ import { McpToolServer } from "./mcp-http-server.ts";
 import { openOrdersOf } from "./loop-orders.ts";
 import { ordersPrompt, type Order } from "./orders.ts";
 import { newSessionMark, ProcfsSessionProcesses, REAP_TIMING, reapSession, SESSION_MARK } from "./session-reaper.ts";
+import { MarkedTurnCensus } from "./turn-census.ts";
 
 const BACKGROUND_POLL_MS = 10_000;
 
@@ -231,7 +232,7 @@ async function startAgentSession(
 async function iterationDepsOf(
   context: LoopContext,
   choice: SessionChoice,
-  { agent, ledger, probeShellExits }: Session,
+  { agent, ledger, probeShellExits, mark }: Session,
 ): Promise<IterationDeps> {
   const walk = chainSessionOf(context, choice, agent);
   return {
@@ -259,6 +260,7 @@ async function iterationDepsOf(
       context.engine.yieldReason({ type: "rate_limited", wakeAt }),
     rotateOnLimit: async (limit, now) => (await walk?.onLimit(limit, now)) ?? null,
     probePreferred: async (now) => (await walk?.probePreferred(now)) ?? null,
+    turnCensus: new MarkedTurnCensus(new ProcfsSessionProcesses(), mark),
   };
 }
 

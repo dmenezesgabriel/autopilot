@@ -17,6 +17,7 @@ import type { LimitProbe } from "./limit-probe.ts";
 
 import type { AgentError, RateLimitVerdict } from "./rate-limit.ts";
 import type { IterationTiming } from "./iteration-timing.ts";
+import type { TurnCensus } from "./turn-census.ts";
 
 /** The live agent session an iteration drives; `AcpAgent` satisfies it after `newSession`. */
 export interface AgentSession {
@@ -74,6 +75,8 @@ export interface IterationDeps {
    * says so; null when it stays. The turn itself is the probe, so a rejected one costs a single request.
    */
   probePreferred(now: Date): Promise<ModelSwitch | null>;
+  /** Reads, around each turn, which of the session's processes the turn left running, for the journal. */
+  turnCensus: TurnCensus;
 }
 
 /** A session that now runs on another choice of the same harness, context kept. */
@@ -128,6 +131,7 @@ export async function runIteration(
   for (;;) {
     const gone = await probeUp(deps);
     if (gone !== null) return gone;
+    await deps.turnCensus.begin();
     const end = await runTurn(deps, prompt);
     const head = await git.head();
     const limit = limitOf(deps, end);
@@ -138,6 +142,8 @@ export async function runIteration(
       end: describeEnd(end),
       decision: decision.do,
     });
+    // After `turn_ended`, so the turn's own pair stays adjacent and the /proc reads are not counted as turn time.
+    await deps.emit({ type: "turn_processes", processes: await deps.turnCensus.end() });
     // A limit verdict decides every path it takes (wait, poll or halt), so the
     // fallback consult goes here, once, ahead of whichever the decision is.
     // A turn that crashed has no session left to move: `decide` already chose to crash.

@@ -8,6 +8,7 @@ import type { IterationTiming } from "../iteration-timing.ts";
 import { FakeAgentSession, FakeGit } from "./fake-agent-session.ts";
 import { CallRecorder } from "./call-recorder.ts";
 import { FakeClock } from "./fake-mailbox.ts";
+import { FakeTurnCensus } from "./fake-turn-census.ts";
 
 export const TIMING: IterationTiming = {
   possiblyHungAfterMs: 45 * 60_000,
@@ -32,7 +33,8 @@ export function build(turnsFor: (parts: Parts) => Array<() => StopReason | Promi
   const clock = new FakeClock();
   const git = new FakeGit();
   const events: LoopEvent[] = [];
-  const parts: Parts = { ledger, clock, git, events };
+  const census = new FakeTurnCensus();
+  const parts: Parts = { ledger, clock, git, events, census };
   const agent = new FakeAgentSession(turnsFor(parts));
   const askReply = CallRecorder.resolving<[ReplyReason, string], string>(
     "Use the existing helper.",
@@ -57,6 +59,7 @@ export function build(turnsFor: (parts: Parts) => Array<() => StopReason | Promi
     yieldOnLimit: () => null,
     rotateOnLimit: async () => null,
     probePreferred: async () => null,
+    turnCensus: census,
   };
   return { deps, agent, ...parts, askReply };
 }
@@ -66,6 +69,7 @@ export type Parts = {
   clock: FakeClock;
   git: FakeGit;
   events: LoopEvent[];
+  census: FakeTurnCensus;
 };
 
 /** The agent leaves plan mode and commits, as the happy path does. */

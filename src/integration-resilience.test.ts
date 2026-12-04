@@ -182,6 +182,20 @@ describe("a process a session leaves running", () => {
     assert.throws(() => process.kill(pid, 0), /ESRCH/, "the detached sleeper no longer runs");
     assert.deepEqual(result.commits, ["ship R-1"]);
   });
+
+  it("is named at the end of the turn that started it, apart from the agent that was already running", async () => {
+    const result = await run({
+      workflow: "",
+      sessions: [{ plan: "Ship R-1.", work: `setsid sleep 300 >/dev/null 2>&1 & echo $! > "$PWD-state/leftover.pid"; ${SHIP_R1}` }],
+      files: ONE_ROW,
+    });
+
+    const pid = Number(await result.state("leftover.pid"));
+    const censuses = result.events.filter((event) => event["type"] === "turn_processes");
+    const lastTurn = censuses.at(-1)?.["processes"] as Array<{ pid: number; command: string; startedThisTurn: boolean }>;
+    assert.deepEqual(lastTurn.find((entry) => entry.pid === pid), { pid, command: "sleep 300", startedThisTurn: true });
+    assert.ok(lastTurn.some((entry) => /fake-claude-acp/.test(entry.command) && !entry.startedThisTurn), JSON.stringify(lastTurn));
+  });
 });
 
 describe("`autopilot stop`", () => {
