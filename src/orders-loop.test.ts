@@ -46,6 +46,22 @@ describe("orders in a running loop", () => {
     assert.doesNotMatch(second, /- 1: Fix DEF-201/);
     assert.equal(result.exitCode, 0);
   });
+
+  // Devin appends its own sign-off paragraph after the worker's message, and git reads trailers only from the
+  // last paragraph, so `Order-Done` there was never seen and two orders stayed open (a live loop, 2026-12-04).
+  it("closes the order even when the harness appends its own sign-off paragraph after the trailer", async () => {
+    const signOff = `-m "Generated with [Devin](https://devin.ai)" -m "Co-Authored-By: Devin <bot@users.noreply.github.com>"`;
+    const result = await runLoop({
+      workflow: "",
+      beforeStart: async (dir) => void (await autopilot(dir, "order", "Fix DEF-201 first.")),
+      sessions: [{ plan: "Ship R-1.", work: `${shipRow("R-1", null, "ship R-1")}; git ${GIT_AUTHOR} commit -q --amend -m "ship R-1" -m "Order-Done: 1" ${signOff}` }],
+    });
+    results.push(result);
+
+    const closed = result.events.find((event) => event["type"] === "order_closed");
+    assert.equal(closed?.["id"], 1);
+    assert.equal(result.exitCode, 0);
+  });
 });
 
 describe("orders the loop cannot use", () => {

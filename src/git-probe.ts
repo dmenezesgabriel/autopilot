@@ -49,11 +49,26 @@ export class GitCli implements GitProbe {
   /** The values of trailer `key` on each commit `to` has that `from` does not, oldest first; commits without it are left out. */
   async trailerValues(from: string, to: string, key: string): Promise<Array<{ commit: string; value: string }>> {
     if (from === to) return [];
-    const format = `--format=%H%x09%(trailers:key=${key},valueonly,separator=%x2C)`;
-    const { stdout } = await run("git", ["log", "--reverse", format, `${from}..${to}`], { cwd: this.repoRoot });
-    return stdout.split("\n").flatMap((line) => {
-      const [commit = "", value = ""] = line.split("\t");
-      return value.trim() === "" ? [] : [{ commit, value }];
+    // Hash and whole message per commit, split by bytes a message cannot hold: see keyLineValues for why not %(trailers).
+    const { stdout } = await run("git", ["log", "--reverse", "--format=%H%x00%B%x01", `${from}..${to}`], { cwd: this.repoRoot });
+    return stdout.split("\x01").flatMap((entry) => {
+      const [commit = "", message = ""] = entry.trim().split("\x00");
+      const value = keyLineValues(message, key).join(",");
+      return value === "" ? [] : [{ commit, value }];
     });
   }
+}
+
+/**
+ * The values of every line of `message` that is exactly `<key>: <value>` (key case-insensitive, as git's are), in any
+ * paragraph. Git's own `%(trailers)` reads only the last paragraph, and a harness that appends its sign-off after the
+ * worker's text (Devin's "Generated with" and Co-Authored-By) left `Order-Done` outside it, so no order closed.
+ *
+ * @example
+ * keyLineValues("ship\n\nOrder-Done: 2\n\nCo-Authored-By: Devin", "Order-Done"); // ["2"]
+ */
+export function keyLineValues(message: string, key: string): string[] {
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const line = new RegExp(`^${escaped}:[ \\t]*(\\S.*?)[ \\t]*$`, "gim");
+  return [...message.matchAll(line)].map((match) => match[1] ?? "");
 }
