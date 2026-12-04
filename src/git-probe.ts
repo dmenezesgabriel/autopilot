@@ -46,29 +46,82 @@ export class GitCli implements GitProbe {
     return Number(stdout.trim());
   }
 
-  /** The values of trailer `key` on each commit `to` has that `from` does not, oldest first; commits without it are left out. */
+  /**
+   * The values of trailer `key` on each commit `to` has that `from` does not, oldest first; commits without it are
+   * left out. A trailer block counts in any paragraph after the subject, not only the last: git's `%(trailers)` reads
+   * only the last, and a harness that appends its own paragraphs after the worker's message (Devin's "Generated with"
+   * and Co-Authored-By) left `Order-Done` outside it, so no order closed (a live loop, 2026-12-04).
+   */
   async trailerValues(from: string, to: string, key: string): Promise<Array<{ commit: string; value: string }>> {
     if (from === to) return [];
-    // Hash and whole message per commit, split by bytes a message cannot hold: see keyLineValues for why not %(trailers).
-    const { stdout } = await run("git", ["log", "--reverse", "--format=%H%x00%B%x01", `${from}..${to}`], { cwd: this.repoRoot });
-    return stdout.split("\x01").flatMap((entry) => {
-      const [commit = "", message = ""] = entry.trim().split("\x00");
-      const value = keyLineValues(message, key).join(",");
-      return value === "" ? [] : [{ commit, value }];
-    });
+    // -z ends each commit with NUL, a byte git refuses in a message, so no message can break the framing.
+    const { stdout } = await run("git", ["log", "-z", "--reverse", "--format=%H%n%B", `${from}..${to}`], { cwd: this.repoRoot, maxBuffer: 64 * 1024 * 1024 });
+    const found: Array<{ commit: string; value: string }> = [];
+    for (const entry of stdout.split("\0").filter((text) => text !== "")) {
+      const { commit, message } = commitOf(entry);
+      const values = await this.trailerValuesIn(message, key);
+      if (values.length > 0) found.push({ commit, value: values.join(",") });
+    }
+    return found;
+  }
+
+  /** Every value of `key` in the trailer blocks of `message`'s paragraphs, each read by git's own parser. */
+  private async trailerValuesIn(message: string, key: string): Promise<string[]> {
+    const values: string[] = [];
+    for (const paragraph of paragraphsAfterSubject(message)) {
+      const trailers = await this.parsedTrailers(paragraph);
+      values.push(...trailers.filter((trailer) => trailer.key.toLowerCase() === key.toLowerCase()).map((trailer) => trailer.value));
+    }
+    return values;
+  }
+
+  /**
+   * Git's reading of one paragraph as a trailer block: unfolded, normalized to `<key>: <value>` lines, nothing when
+   * the paragraph is not one. Git never reads trailers from a message's first paragraph, so the paragraph is given
+   * after a placeholder subject; the separator is pinned to `:` so a user's `trailer.separators` cannot change it.
+   */
+  private async parsedTrailers(paragraph: string): Promise<Trailer[]> {
+    const pending = run("git", ["-c", "trailer.separators=:", "interpret-trailers", "--parse"], { cwd: this.repoRoot });
+    pending.child.stdin?.end(`subject\n\n${paragraph}\n`);
+    const { stdout } = await pending;
+    return stdout.split("\n").filter((line) => line !== "").map(trailerOf);
   }
 }
 
+/** One trailer as git's `--parse` prints it. */
+type Trailer = { key: string; value: string };
+
+/** A line git's `--parse` printed: `<key>: <value>`, the separator pinned to `:`. */
+function trailerOf(line: string): Trailer {
+  const colon = line.indexOf(":");
+  return { key: line.slice(0, colon), value: line.slice(colon + 1).trim() };
+}
+
+/** One `git log -z --format=%H%n%B` entry: the hash on the first line, the message after it. */
+function commitOf(entry: string): { commit: string; message: string } {
+  const newline = entry.indexOf("\n");
+  return { commit: entry.slice(0, newline), message: entry.slice(newline + 1) };
+}
+
 /**
- * The values of every line of `message` that is exactly `<key>: <value>` (key case-insensitive, as git's are), in any
- * paragraph. Git's own `%(trailers)` reads only the last paragraph, and a harness that appends its sign-off after the
- * worker's text (Devin's "Generated with" and Co-Authored-By) left `Order-Done` outside it, so no order closed.
+ * A commit message's paragraphs after the first, as git splits them: runs of lines separated by lines that hold
+ * only spaces, tabs or carriage returns (git's `is_blank_line`). The first is the subject, where git reads no trailers.
  *
  * @example
- * keyLineValues("ship\n\nOrder-Done: 2\n\nCo-Authored-By: Devin", "Order-Done"); // ["2"]
+ * paragraphsAfterSubject("ship\n\nbody\n \nOrder-Done: 2\n"); // ["body", "Order-Done: 2"]
  */
-export function keyLineValues(message: string, key: string): string[] {
-  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const line = new RegExp(`^${escaped}:[ \\t]*(\\S.*?)[ \\t]*$`, "gim");
-  return [...message.matchAll(line)].map((match) => match[1] ?? "");
+export function paragraphsAfterSubject(message: string): string[] {
+  const paragraphs: string[][] = [[]];
+  for (const line of message.split("\n")) {
+    if (isBlankLine(line)) {
+      paragraphs.push([]);
+      continue;
+    }
+    paragraphs.at(-1)?.push(line);
+  }
+  return paragraphs.filter((lines) => lines.length > 0).slice(1).map((lines) => lines.join("\n"));
+}
+
+function isBlankLine(line: string): boolean {
+  return [...line].every((character) => character === " " || character === "\t" || character === "\r");
 }
