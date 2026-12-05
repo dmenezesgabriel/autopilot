@@ -79,6 +79,25 @@ describe("rotateAfterLimit", () => {
     const rotated = rotateAfterLimit(chainWith(), SONNET, { kind: "weekly", wakeAt: null }, NOW);
     assert.equal(rotated?.until.toISOString(), new Date(NOW.getTime() + 30 * MINUTE).toISOString());
   });
+
+  it("backs off exponentially on consecutive reset-less limits up to 16x, while keeping explicit reset times untouched", () => {
+    assert.equal(
+      rotateAfterLimit(chainWith(), HIGH, { kind: "poll" }, NOW, 2)?.until.toISOString(),
+      new Date(NOW.getTime() + 60 * MINUTE).toISOString(),
+    );
+    assert.equal(
+      rotateAfterLimit(chainWith(), HIGH, { kind: "poll" }, NOW, 3)?.until.toISOString(),
+      new Date(NOW.getTime() + 120 * MINUTE).toISOString(),
+    );
+    assert.equal(
+      rotateAfterLimit(chainWith(), HIGH, { kind: "poll" }, NOW, 10)?.until.toISOString(),
+      new Date(NOW.getTime() + 16 * 30 * MINUTE).toISOString(),
+    );
+    assert.equal(
+      rotateAfterLimit(chainWith(), HIGH, until(80 * MINUTE), NOW, 5)?.until.toISOString(),
+      new Date(NOW.getTime() + 80 * MINUTE).toISOString(),
+    );
+  });
 });
 
 describe("limitUntil", () => {
@@ -167,6 +186,17 @@ describe("parseRotationFile", () => {
     assert.throws(
       () => parseRotationFile('{"limited":{"k":"soon"}}', "rotation.json"),
       /not an ISO time/,
+    );
+  });
+
+  it("reads optional strike counts and refuses non-integer strikes", () => {
+    assert.deepEqual(parseRotationFile('{"limited":{},"strikes":{"k":3}}', "rotation.json"), {
+      limited: {},
+      strikes: { k: 3 },
+    });
+    assert.throws(
+      () => parseRotationFile('{"limited":{},"strikes":{"k":"two"}}', "rotation.json"),
+      /strike count/,
     );
   });
 });

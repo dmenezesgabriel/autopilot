@@ -18,6 +18,21 @@ describe("splitWhy", () => {
       values: ["zod"],
     });
   });
+
+  it("takes the reason off the end or middle too, so a trailing --why never leaks into the worker's prompt", () => {
+    assert.deepEqual(splitWhy(["continue: job still running", "--why", "worker ended turn early"]), {
+      why: "worker ended turn early",
+      values: ["continue: job still running"],
+    });
+    assert.deepEqual(splitWhy(["Opt A", "Opt B", "--why", "PRD says both"]), {
+      why: "PRD says both",
+      values: ["Opt A", "Opt B"],
+    });
+  });
+
+  it("refuses --why given without its reason", () => {
+    assert.throws(() => splitWhy(["continue", "--why"]), /--why needs a reason/);
+  });
 });
 
 describe("useArguments", () => {

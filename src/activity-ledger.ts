@@ -39,6 +39,8 @@ export class ActivityLedger {
   lastFrameAtMs = 0;
   private rateLimit: RateLimitSignal | null = null;
   private readonly runningShells = new Map<string, RunningShell>();
+  private readonly activeCommands = new Map<string, string>();
+  private pendingQuestions = 0;
   private finishedShells: FinishedShell[] = [];
   private messageText = "";
   private idleWaiters: Array<() => void> = [];
@@ -68,7 +70,14 @@ export class ActivityLedger {
 
   private fold(signal: AgentSignal): void {
     switch (signal.type) {
+      case "tool_command":
+        if (signal.toolCallId !== "") this.activeCommands.set(signal.toolCallId, signal.command);
+        break;
+      case "tool_finished":
+        this.activeCommands.delete(signal.toolCallId);
+        break;
       case "background_started":
+        if (signal.toolCallId !== null) this.activeCommands.delete(signal.toolCallId);
         this.runningShells.set(signal.shellId, {
           command: signal.command,
           candidates: new Set(
@@ -111,6 +120,26 @@ export class ActivityLedger {
 
   runningCommands(): string[] {
     return [...this.runningShells.values()].map((shell) => shell.command);
+  }
+
+  /** Foreground shell commands started this turn that have not reported finished; for silence diagnostics only, never `isWorking`. */
+  runningForegroundCommands(): string[] {
+    return [...this.activeCommands.values()];
+  }
+
+  /** Marks that the loop itself is holding a question open for the orchestrator, pausing the turn's silence watch. */
+  enterQuestion(): void {
+    this.pendingQuestions += 1;
+  }
+
+  /** Resumes the silence watch once a question is answered, resetting the silence clock to now. */
+  leaveQuestion(nowMs: number): void {
+    this.pendingQuestions = Math.max(0, this.pendingQuestions - 1);
+    this.lastFrameAtMs = nowMs;
+  }
+
+  isAwaitingAnswer(): boolean {
+    return this.pendingQuestions > 0;
   }
 
   /**
@@ -160,6 +189,7 @@ export class ActivityLedger {
   startTurn(): void {
     this.messageText = "";
     this.rateLimit = null;
+    this.activeCommands.clear();
   }
 
   private finishShell(

@@ -141,6 +141,24 @@ describe("ChainSession.onLimit", () => {
 
     assert.equal(markedUntil(store, FLASH), new Date(NOW.getTime() + 30 * MINUTE).toISOString());
   });
+
+  it("doubles retry_after on repeated reset-less limits for the same model and clears strikes after a clean turn", async () => {
+    const store = new MemoryStore();
+    const fb = chain(HIGH, PRICED, SONNET);
+
+    const first = sessionOn(PRICED, fb, store);
+    await first.session.onLimit({ kind: "poll" }, NOW);
+    assert.equal(markedUntil(store, PRICED), new Date(NOW.getTime() + 30 * MINUTE).toISOString());
+
+    const second = sessionOn(PRICED, fb, store);
+    await second.session.onLimit({ kind: "poll" }, new Date(NOW.getTime() + 31 * MINUTE));
+    assert.equal(markedUntil(store, PRICED), new Date(NOW.getTime() + 91 * MINUTE).toISOString());
+
+    const third = sessionOn(PRICED, fb, store);
+    await third.session.recordSuccess();
+    await third.session.onLimit({ kind: "poll" }, new Date(NOW.getTime() + 200 * MINUTE));
+    assert.equal(markedUntil(store, PRICED), new Date(NOW.getTime() + 230 * MINUTE).toISOString());
+  });
 });
 
 describe("ChainSession.probePreferred", () => {

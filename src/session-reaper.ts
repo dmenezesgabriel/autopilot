@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Clock } from "./clock.ts";
 import type { LoopEvent } from "./event-registry.ts";
-import { nodeProcfs, type ProcfsIo } from "./proc-tree.ts";
+import { nodeProcfs, parseStat, type ProcfsIo } from "./proc-tree.ts";
 
 /**
  * The environment variable that marks every process a session starts. A child inherits it, so a daemon
@@ -28,7 +28,7 @@ export function runDirMarks(runDir: string): string {
 }
 
 /** A live process that carries a session's mark. */
-export type MarkedProcess = { pid: number; argv: string[] };
+export type MarkedProcess = { pid: number; ppid?: number; argv: string[] };
 
 /** Where the reaper finds and signals a session's processes; the real one reads /proc, a test supplies a fake. */
 export interface SessionProcesses {
@@ -134,8 +134,16 @@ export class ProcfsSessionProcesses implements SessionProcesses {
     try {
       const environ = await this.fs.readFile(`${this.procRoot}/${pid}/environ`);
       if (!environ.split("\0").some((variable) => variable.startsWith(markEntry))) return null;
-      const cmdline = await this.fs.readFile(`${this.procRoot}/${pid}/cmdline`);
-      return { pid, argv: cmdline.split("\0").filter((word) => word !== "") };
+      const [cmdline, stat] = await Promise.all([
+        this.fs.readFile(`${this.procRoot}/${pid}/cmdline`),
+        this.fs.readFile(`${this.procRoot}/${pid}/stat`).catch(() => ""),
+      ]);
+      const parsed = parseStat(stat);
+      return {
+        pid,
+        ...(parsed === null ? {} : { ppid: parsed.ppid }),
+        argv: cmdline.split("\0").filter((word) => word !== ""),
+      };
     } catch {
       return null;
     }

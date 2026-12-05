@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { newOrdersPrompt, OrderBook, ordersDone, ordersPrompt, ORDER_TRAILER } from "./orders.ts";
+import { newOrdersPrompt, orderAppliesTo, OrderBook, ordersDone, ordersPrompt, ORDER_TRAILER } from "./orders.ts";
 
 let dir = "";
 const NOW = new Date("2026-12-03T20:00:00Z");
@@ -86,6 +86,26 @@ describe("OrderBook", () => {
 
   it("has no orders before the first one is opened", async () => {
     assert.deepEqual(await new OrderBook(join(dir, "never-made")).openOrders(), []);
+  });
+
+  it("persists optional row scope (--for / --after) and filters which row an order applies to", async () => {
+    const book = new OrderBook(dir);
+    const global = await book.open("Applies everywhere.", NOW);
+    const only82 = await book.open("Web parity pass.", NOW, { forRow: "SL-082" });
+    const after81 = await book.open("Reorder backlog after SL-081.", NOW, { afterRow: "SL-081" });
+
+    assert.equal(orderAppliesTo(global, "SL-081"), true);
+    assert.equal(orderAppliesTo(only82, "SL-081"), false);
+    assert.equal(orderAppliesTo(only82, "SL-082"), true);
+    assert.equal(orderAppliesTo(after81, "SL-081"), false);
+    assert.equal(orderAppliesTo(after81, "SL-072"), true);
+
+    const read = await book.openOrders();
+    assert.deepEqual(read.map(({ id, forRow, afterRow }) => ({ id, forRow, afterRow })), [
+      { id: 1, forRow: undefined, afterRow: undefined },
+      { id: 2, forRow: "SL-082", afterRow: undefined },
+      { id: 3, forRow: undefined, afterRow: "SL-081" },
+    ]);
   });
 });
 

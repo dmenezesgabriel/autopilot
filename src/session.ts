@@ -108,8 +108,17 @@ type Session = {
   mark: string;
 };
 
-function askServerOf(context: LoopContext): McpToolServer {
-  return new McpToolServer([askOrchestratorTool((questions) => context.mailbox.askQuestions(questions))]);
+function askServerOf(context: LoopContext, ledger: ActivityLedger): McpToolServer {
+  return new McpToolServer([
+    askOrchestratorTool(async (questions) => {
+      ledger.enterQuestion();
+      try {
+        return await context.mailbox.askQuestions(questions);
+      } finally {
+        ledger.leaveQuestion(systemClock.now());
+      }
+    }),
+  ]);
 }
 
 /**
@@ -153,7 +162,7 @@ function openSession(context: LoopContext, choice: SessionChoice): Session {
     probeShellExits: choice.profile.probesShellLiveness
       ? () => probeShellExits(spawned, ledger, handlers)
       : null,
-    askServer: choice.profile.questionsByTool ? askServerOf(context) : null,
+    askServer: choice.profile.questionsByTool ? askServerOf(context, ledger) : null,
     mark,
   };
 }
@@ -198,9 +207,10 @@ async function driveSession(
   context: LoopContext,
   choice: SessionChoice,
   session: Session,
+  row?: string,
 ): Promise<IterationOutcome> {
   await startAgentSession(context, choice, session);
-  return runIteration(await iterationDepsOf(context, choice, session));
+  return runIteration(await iterationDepsOf(context, choice, session, row));
 }
 
 /** Opens the ACP session on the chosen model and effort and journals what the agent settled on. */
@@ -233,10 +243,11 @@ async function startAgentSession(
 async function iterationDepsOf(
   context: LoopContext,
   choice: SessionChoice,
-  { agent, ledger, probeShellExits, mark }: Session,
+  { spawned, agent, ledger, probeShellExits, mark }: Session,
+  row?: string,
 ): Promise<IterationDeps> {
   const walk = chainSessionOf(context, choice, agent);
-  const sessionOrders = new SessionOrders(new OrderBook(context.runDir.path), context.emit);
+  const sessionOrders = new SessionOrders(new OrderBook(context.runDir.path), context.emit, row);
   return {
     agent,
     ledger,
@@ -259,7 +270,10 @@ async function iterationDepsOf(
       context.engine.yieldReason({ type: "rate_limited", wakeAt }),
     rotateOnLimit: async (limit, now) => (await walk?.onLimit(limit, now)) ?? null,
     probePreferred: async (now) => (await walk?.probePreferred(now)) ?? null,
-    turnCensus: new MarkedTurnCensus(new ProcfsSessionProcesses(), mark),
+    recordTurnSuccess: async () => {
+      await walk?.recordSuccess();
+    },
+    turnCensus: new MarkedTurnCensus(new ProcfsSessionProcesses(), mark, spawned.pid),
   };
 }
 
@@ -286,10 +300,11 @@ function chainSessionOf(
 export async function runSession(
   context: LoopContext,
   choice: SessionChoice,
+  row?: string,
 ): Promise<IterationOutcome> {
   const session = openSession(context, choice);
   try {
-    return await driveSession(context, choice, session);
+    return await driveSession(context, choice, session, row);
   } catch (error) {
     if (error instanceof RpcError) {
       return {

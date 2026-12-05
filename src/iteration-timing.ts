@@ -2,6 +2,8 @@
 export type IterationTiming = {
   /** Silence, in every frame, after which the orchestrator is told. */
   possiblyHungAfterMs: number;
+  /** Silence threshold while a foreground shell command is open; defaults to `possiblyHungAfterMs`. */
+  possiblyHungCommandAfterMs?: number;
   /** Silence after which the turn is cancelled, because nothing has ever been this quiet while working. */
   cancelAfterSilenceMs: number;
   /** How long a background command may outlive the turn that started it. */

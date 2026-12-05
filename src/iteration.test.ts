@@ -646,11 +646,51 @@ describe("runIteration silence watch", () => {
 
     assert.equal(agent.cancelCount, 0);
   });
+
+  it("does not emit possibly_hung or cancel while waiting for an orchestrator answer", async () => {
+    const { deps, agent, clock, events } = build((parts) => [
+      () => {
+        parts.ledger.enterQuestion();
+        clock.advance(TIMING.cancelAfterSilenceMs + 1);
+        clock.tickAll();
+        parts.ledger.leaveQuestion(clock.now());
+        clock.tickAll();
+        return commitsInBypass(parts)();
+      },
+    ]);
+
+    await runIteration(deps);
+
+    assert.equal(events.filter((e) => e.type === "possibly_hung").length, 0);
+    assert.equal(agent.cancelCount, 0);
+  });
+
+  it("gives a running foreground command its own silence threshold and names it when exceeded", async () => {
+    const commandThreshold = TIMING.possiblyHungAfterMs * 2;
+    const { deps, clock, events } = build((parts) => [
+      () => {
+        parts.ledger.apply({ type: "tool_command", toolCallId: "t1", command: "jobq gate.sh" });
+        clock.advance(TIMING.possiblyHungAfterMs + 1);
+        clock.tickAll();
+        assert.equal(events.filter((e) => e.type === "possibly_hung").length, 0);
+        clock.advance(TIMING.possiblyHungAfterMs);
+        clock.tickAll();
+        return commitsInBypass(parts)();
+      },
+    ]);
+    deps.timing = { ...TIMING, possiblyHungCommandAfterMs: commandThreshold };
+
+    await runIteration(deps);
+
+    const hung = events.filter((e) => e.type === "possibly_hung");
+    assert.equal(hung.length, 1);
+    assert.deepEqual(hung[0]?.["running"], ["jobq gate.sh"]);
+  });
 });
 
 describe("runIteration turn census", () => {
   it("journals, at each turn's end, the session's processes the turn left running", async () => {
-    const job = { pid: 11, command: "queue make check", startedThisTurn: true };
+    const job = { pid: 11, ppid: 10, command: "queue make check", startedThisTurn: true, descendant: true };
     const { deps, events, census } = build((parts) => [
       () => {
         parts.census.running = [job];

@@ -88,7 +88,7 @@ async function readEntry(
 
 // stat is `pid (comm) state ppid ...`; comm itself may hold spaces and
 // parens, so the fields start after the last ')'.
-function parseStat(stat: string): { state: string; ppid: number } | null {
+export function parseStat(stat: string): { state: string; ppid: number } | null {
   const close = stat.lastIndexOf(")");
   const fields = stat.slice(close + 1).trim().split(/\s+/);
   const [state, ppidText] = fields;

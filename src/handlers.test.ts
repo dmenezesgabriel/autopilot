@@ -190,6 +190,30 @@ describe("buildHandlers signals", () => {
     assert.deepEqual(await handlers.onQuestions(questions), ["red"]);
     assert.deepEqual(askQuestions.calls, [[questions]]);
   });
+
+  it("marks the ledger awaiting an answer while onQuestions waits and refreshes liveness when answered", async () => {
+    const ledger = new ActivityLedger();
+    const clock = new FakeClock();
+    let release!: (answers: string[]) => void;
+    const handlers = buildHandlers({
+      ledger,
+      clock,
+      emit: async () => {},
+      askQuestions: () => new Promise((resolve) => { release = resolve; }),
+      watchBackground: () => {},
+      declinePlanExit: false,
+      exitPlan: CLAUDE_PROFILE.exitPlan,
+    });
+
+    const pending = handlers.onQuestions([{ header: "H", question: "Q?", options: [{ label: "a" }] }]);
+    assert.equal(ledger.isAwaitingAnswer(), true);
+    clock.advance(50_000);
+    release(["a"]);
+    await pending;
+
+    assert.equal(ledger.isAwaitingAnswer(), false);
+    assert.equal(ledger.lastFrameAtMs, 50_000);
+  });
 });
 
 describe("buildHandlers journal", () => {

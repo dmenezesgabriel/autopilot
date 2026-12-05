@@ -4,13 +4,18 @@ import type { GitProbe } from "./iteration.ts";
 
 const run = promisify(execFile);
 
+/** Non-interactive C-locale environment so git output never varies by locale or blocks on a credential prompt. */
+function gitEnv(): NodeJS.ProcessEnv {
+  return { ...process.env, LC_ALL: "C", GIT_TERMINAL_PROMPT: "0" };
+}
+
 /**
  * Whether git ignores `path` (a file inside the run directory, so `dir/`, `dir/*` and `dir` patterns all count),
  * or null when git cannot say: the path is outside the repository, or this is not a repository.
  */
 export async function isIgnoredByGit(repoRoot: string, path: string): Promise<boolean | null> {
   try {
-    await run("git", ["check-ignore", "-q", "--", path], { cwd: repoRoot });
+    await run("git", ["check-ignore", "-q", "--", path], { cwd: repoRoot, env: gitEnv() });
     return true;
   } catch (error) {
     return (error as { code?: unknown }).code === 1 ? false : null;
@@ -24,6 +29,7 @@ export class GitCli implements GitProbe {
   async head(): Promise<string> {
     const { stdout } = await run("git", ["rev-parse", "HEAD"], {
       cwd: this.repoRoot,
+      env: gitEnv(),
     });
     return stdout.trim();
   }
@@ -31,6 +37,7 @@ export class GitCli implements GitProbe {
   async isClean(): Promise<boolean> {
     const { stdout } = await run("git", ["status", "--porcelain"], {
       cwd: this.repoRoot,
+      env: gitEnv(),
     });
     return stdout.trim() === "";
   }
@@ -41,7 +48,7 @@ export class GitCli implements GitProbe {
     const { stdout } = await run(
       "git",
       ["rev-list", "--count", "--no-merges", `${from}..${to}`],
-      { cwd: this.repoRoot },
+      { cwd: this.repoRoot, env: gitEnv() },
     );
     return Number(stdout.trim());
   }
@@ -55,7 +62,7 @@ export class GitCli implements GitProbe {
   async trailerValues(from: string, to: string, key: string): Promise<Array<{ commit: string; value: string }>> {
     if (from === to) return [];
     // -z ends each commit with NUL, a byte git refuses in a message, so no message can break the framing.
-    const { stdout } = await run("git", ["log", "-z", "--reverse", "--format=%H%n%B", `${from}..${to}`], { cwd: this.repoRoot, maxBuffer: 64 * 1024 * 1024 });
+    const { stdout } = await run("git", ["log", "-z", "--reverse", "--format=%H%n%B", `${from}..${to}`], { cwd: this.repoRoot, env: gitEnv(), maxBuffer: 64 * 1024 * 1024 });
     const found: Array<{ commit: string; value: string }> = [];
     for (const entry of stdout.split("\0").filter((text) => text !== "")) {
       const { commit, message } = commitOf(entry);
@@ -81,7 +88,7 @@ export class GitCli implements GitProbe {
    * after a placeholder subject; the separator is pinned to `:` so a user's `trailer.separators` cannot change it.
    */
   private async parsedTrailers(paragraph: string): Promise<Trailer[]> {
-    const pending = run("git", ["-c", "trailer.separators=:", "interpret-trailers", "--parse"], { cwd: this.repoRoot });
+    const pending = run("git", ["-c", "trailer.separators=:", "interpret-trailers", "--parse"], { cwd: this.repoRoot, env: gitEnv() });
     pending.child.stdin?.end(`subject\n\n${paragraph}\n`);
     const { stdout } = await pending;
     return stdout.split("\n").filter((line) => line !== "").map(trailerOf);

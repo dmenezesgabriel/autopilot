@@ -77,6 +77,8 @@ export interface IterationDeps {
    * says so; null when it stays. The turn itself is the probe, so a rejected one costs a single request.
    */
   probePreferred(now: Date): Promise<ModelSwitch | null>;
+  /** Called after a turn stops without hitting a usage limit, so consecutive limit backoff resets. */
+  recordTurnSuccess?(): Promise<void>;
   /** Reads, around each turn, which of the session's processes the turn left running, for the journal. */
   turnCensus: TurnCensus;
 }
@@ -137,6 +139,7 @@ export async function runIteration(
     const end = await runTurn(deps, prompt);
     const head = await git.head();
     const limit = limitOf(deps, end);
+    if (limit === null && end.kind === "stopped") await deps.recordTurnSuccess?.();
     if (limit === null) adoptPlanSaid(deps, end);
     const decision = decide(end, await worldOf(deps, { limit, commitsMade: head !== headBefore, rounds }));
     await deps.emit({
@@ -514,18 +517,21 @@ function silenceWatcher(deps: IterationDeps, abandon: () => void): () => void {
   let cancelled = false;
   return () => {
     if (cancelled) return abandon();
+    if (ledger.isAwaitingAnswer()) return;
     const silentMs = clock.now() - ledger.lastFrameAtMs;
     if (silentMs >= timing.cancelAfterSilenceMs) {
       cancelled = true;
       void deps.emit({ type: "hung_cancelled", silentMs });
       return deps.agent.cancel();
     }
-    if (silentMs < timing.possiblyHungAfterMs || reportedFor === ledger.lastFrameAtMs) return;
+    const foreground = ledger.runningForegroundCommands();
+    const threshold = foreground.length > 0 ? (timing.possiblyHungCommandAfterMs ?? timing.possiblyHungAfterMs) : timing.possiblyHungAfterMs;
+    if (silentMs < threshold || reportedFor === ledger.lastFrameAtMs) return;
     reportedFor = ledger.lastFrameAtMs;
     void deps.emit({
       type: "possibly_hung",
       silentMs,
-      running: ledger.runningCommands(),
+      running: [...ledger.runningCommands(), ...foreground],
     });
   };
 }

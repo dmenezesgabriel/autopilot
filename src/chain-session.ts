@@ -4,9 +4,13 @@ import type { LimitResponse, ModelSwitch } from "./iteration.ts";
 
 import type { RateLimitVerdict } from "./rate-limit.ts";
 import {
+  clearStrikes,
   indexInChain,
+  isResetless,
+  keyOf,
   markLimited,
   pickInChain,
+  recordResetlessStrike,
   rotateAfterLimit,
   switchTarget,
   type FallbackChain,
@@ -36,6 +40,8 @@ export interface RotationStore {
  * await walk.onLimit(limit, new Date()); // => { kind: "switched", ... } or { kind: "yield", ... } or null
  */
 export class ChainSession {
+  private readonly clearedKeys = new Set<string>();
+
   constructor(
     private readonly fb: FallbackChain,
     private current: AgentChoice,
@@ -50,10 +56,16 @@ export class ChainSession {
 
   /** What to do about a limit: null leaves it to the wait path, as it was before the chain existed. */
   async onLimit(limit: RateLimitVerdict, now: Date): Promise<LimitResponse | null> {
-    const rotated = rotateAfterLimit(this.fb, this.current, limit, now);
+    if (indexInChain(this.fb.chain, this.current) === -1) return null;
+    const resetless = isResetless(limit);
+    const cached = resetless ? await this.store.read() : null;
+    const strikes = cached === null ? 1 : (cached.strikes?.[keyOf(this.current)] ?? 0) + 1;
+    const rotated = rotateAfterLimit(this.fb, this.current, limit, now, strikes);
     if (rotated === null) return null;
-    const state = await this.store.read();
+    const state = cached ?? (await this.store.read());
     markLimited(state, this.current, rotated.until);
+    updateStrikes(state, this.current, resetless);
+    this.clearedKeys.delete(keyOf(this.current));
     await this.store.write(state);
     const wakeAt = rotated.until.toISOString();
     const from = this.current;
@@ -62,6 +74,16 @@ export class ChainSession {
       return { kind: "switched", wakeAt, from, to };
     }
     return { kind: "yield", wakeAt, reason: this.yieldReason(wakeAt, state, now) };
+  }
+
+  /** Clears backoff strikes once the current choice completes a turn cleanly, at most one store check per choice. */
+  async recordSuccess(): Promise<void> {
+    if (indexInChain(this.fb.chain, this.current) === -1) return;
+    const key = keyOf(this.current);
+    if (this.clearedKeys.has(key)) return;
+    this.clearedKeys.add(key);
+    const state = await this.store.read();
+    if (clearStrikes(state, this.current)) await this.store.write(state);
   }
 
   /** Back up to a higher-priority element whose mark has expired, or null when there is none or it refused. */
@@ -97,4 +119,12 @@ export class ChainSession {
     const tail = next.kind === "choose" ? `; the next session runs on ${describeChoice(next.choice)}` : "";
     return `limited until ${wakeAt}${tail}`;
   }
+}
+
+function updateStrikes(state: RotationState, choice: AgentChoice, resetless: boolean): void {
+  if (resetless) {
+    recordResetlessStrike(state, choice);
+    return;
+  }
+  clearStrikes(state, choice);
 }

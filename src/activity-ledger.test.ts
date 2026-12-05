@@ -21,6 +21,45 @@ describe("ActivityLedger", () => {
     assert.deepEqual(ledger.runningCommands(), []);
   });
 
+  it("tracks active foreground shell commands for silence diagnostics without making isWorking true", () => {
+    const ledger = new ActivityLedger();
+
+    ledger.apply({ type: "tool_command", toolCallId: "t1", command: "jobq gate.sh" });
+    assert.equal(ledger.isWorking(), false);
+    assert.deepEqual(ledger.runningForegroundCommands(), ["jobq gate.sh"]);
+
+    ledger.apply({ type: "tool_finished", toolCallId: "t1" });
+    assert.deepEqual(ledger.runningForegroundCommands(), []);
+
+    ledger.apply({ type: "tool_command", toolCallId: "t2", command: "sleep 60" });
+    ledger.apply({
+      type: "background_started",
+      shellId: "s1",
+      toolCallId: "t2",
+      command: "sleep 60",
+      rawCommand: null,
+      auto: true,
+      outputPath: null,
+    });
+    assert.deepEqual(ledger.runningForegroundCommands(), []);
+
+    ledger.apply({ type: "tool_command", toolCallId: "t3", command: "leftover" });
+    ledger.startTurn();
+    assert.deepEqual(ledger.runningForegroundCommands(), []);
+  });
+
+  it("tracks whether a question is awaiting an orchestrator answer and resets lastFrameAtMs when answered", () => {
+    const ledger = new ActivityLedger();
+    assert.equal(ledger.isAwaitingAnswer(), false);
+
+    ledger.enterQuestion();
+    assert.equal(ledger.isAwaitingAnswer(), true);
+
+    ledger.leaveQuestion(9_000);
+    assert.equal(ledger.isAwaitingAnswer(), false);
+    assert.equal(ledger.lastFrameAtMs, 9_000);
+  });
+
   it("keeps working after the turn when a background shell has not exited", () => {
     const ledger = new ActivityLedger();
     ledger.apply({

@@ -1,6 +1,6 @@
 import { messageOf } from "./error-message.ts";
 import type { LoopEvent } from "./event-registry.ts";
-import { newOrdersPrompt, type Order } from "./orders.ts";
+import { newOrdersPrompt, orderAppliesTo, type Order } from "./orders.ts";
 
 /** Where the open orders are read from; `OrderBook` is the real one. */
 export interface OpenOrderSource {
@@ -20,6 +20,7 @@ export class SessionOrders {
   constructor(
     private readonly source: OpenOrderSource,
     private readonly emit: (event: LoopEvent) => Promise<void>,
+    private readonly row?: string,
   ) {}
 
   /**
@@ -54,7 +55,8 @@ export class SessionOrders {
    */
   private async readable(): Promise<Order[]> {
     try {
-      return await this.source.openOrders();
+      const open = await this.source.openOrders();
+      return this.row === undefined ? open : open.filter((order) => orderAppliesTo(order, this.row as string));
     } catch (error) {
       const message = messageOf(error);
       if (message !== this.lastError) await this.emit({ type: "orders_unreadable", error: message });

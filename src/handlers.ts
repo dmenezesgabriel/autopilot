@@ -43,7 +43,14 @@ export function buildHandlers(deps: HandlerDeps): AgentHandlers {
     onFrame: () => {
       deps.ledger.lastFrameAtMs = deps.clock.now();
     },
-    onQuestions: (questions) => deps.askQuestions(questions),
+    onQuestions: async (questions) => {
+      deps.ledger.enterQuestion();
+      try {
+        return await deps.askQuestions(questions);
+      } finally {
+        deps.ledger.leaveQuestion(deps.clock.now());
+      }
+    },
     onPermission: (ask) =>
       ask.isExitPlan ? exitPlan(deps, ask) : allowOnce(deps, ask),
   };

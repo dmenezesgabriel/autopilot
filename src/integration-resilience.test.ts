@@ -192,8 +192,10 @@ describe("a process a session leaves running", () => {
 
     const pid = Number(await result.state("leftover.pid"));
     const censuses = result.events.filter((event) => event["type"] === "turn_processes");
-    const lastTurn = censuses.at(-1)?.["processes"] as Array<{ pid: number; command: string; startedThisTurn: boolean }>;
-    assert.deepEqual(lastTurn.find((entry) => entry.pid === pid), { pid, command: "sleep 300", startedThisTurn: true });
+    const lastTurn = censuses.at(-1)?.["processes"] as Array<{ pid: number; ppid: number | null; command: string; startedThisTurn: boolean; descendant: boolean }>;
+    const detached = lastTurn.find((entry) => entry.pid === pid);
+    assert.deepEqual(detached && { pid: detached.pid, command: detached.command, startedThisTurn: detached.startedThisTurn, descendant: detached.descendant }, { pid, command: "sleep 300", startedThisTurn: true, descendant: false });
+    assert.equal(typeof detached?.ppid, "number");
     assert.ok(lastTurn.some((entry) => /fake-claude-acp/.test(entry.command) && !entry.startedThisTurn), JSON.stringify(lastTurn));
   });
 });

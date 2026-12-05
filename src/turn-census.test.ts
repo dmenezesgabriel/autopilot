@@ -10,48 +10,64 @@ class FakeMarkedProcesses implements MarkedProcessSource {
   constructor(public live: Array<MarkedProcess & { mark: string }>) {}
 
   async marked(prefix: string): Promise<MarkedProcess[]> {
-    return this.live.filter((entry) => entry.mark.startsWith(prefix)).map(({ pid, argv }) => ({ pid, argv }));
+    return this.live.filter((entry) => entry.mark.startsWith(prefix)).map(({ pid, ppid, argv }) => ({ pid, ppid, argv }));
   }
 }
 
 describe("MarkedTurnCensus", () => {
-  it("tells a process the turn started from one that was already running", async () => {
-    const table = new FakeMarkedProcesses([{ pid: 10, argv: ["opencode", "acp"], mark: "run#a" }]);
-    const census = new MarkedTurnCensus(table, "run#a");
+  it("tells a process the turn started from one that was already running, and a descendant from a reparented daemon", async () => {
+    const table = new FakeMarkedProcesses([{ pid: 10, ppid: 1, argv: ["opencode", "acp"], mark: "run#a" }]);
+    const census = new MarkedTurnCensus(table, "run#a", 10);
     await census.begin();
-    table.live.push({ pid: 11, argv: ["queue", "make", "check"], mark: "run#a" });
+    table.live.push(
+      { pid: 11, ppid: 10, argv: ["zsh", "-c", "queue make check"], mark: "run#a" },
+      { pid: 12, ppid: 11, argv: ["queue", "make", "check"], mark: "run#a" },
+      { pid: 13, ppid: 1, argv: ["adb", "fork-server"], mark: "run#a" },
+    );
 
     assert.deepEqual(await census.end(), [
-      { pid: 10, command: "opencode acp", startedThisTurn: false },
-      { pid: 11, command: "queue make check", startedThisTurn: true },
+      { pid: 10, ppid: 1, command: "opencode acp", startedThisTurn: false, descendant: false },
+      { pid: 11, ppid: 10, command: "zsh -c queue make check", startedThisTurn: true, descendant: true },
+      { pid: 12, ppid: 11, command: "queue make check", startedThisTurn: true, descendant: true },
+      { pid: 13, ppid: 1, command: "adb fork-server", startedThisTurn: true, descendant: false },
     ]);
   });
 
   it("leaves out another session's processes and those that ended during the turn", async () => {
     const table = new FakeMarkedProcesses([
-      { pid: 10, argv: ["opencode", "acp"], mark: "run#a" },
-      { pid: 20, argv: ["sleep", "9"], mark: "run#b" },
+      { pid: 10, ppid: 1, argv: ["opencode", "acp"], mark: "run#a" },
+      { pid: 20, ppid: 1, argv: ["sleep", "9"], mark: "run#b" },
     ]);
-    const census = new MarkedTurnCensus(table, "run#a");
+    const census = new MarkedTurnCensus(table, "run#a", 10);
     await census.begin();
     table.live = table.live.filter((entry) => entry.pid !== 10);
 
     assert.deepEqual(await census.end(), []);
   });
 
-  it("finds a real process the turn started and detached", async () => {
+  it("distinguishes a live descendant child from a reparented daemon in real /proc", { skip: process.platform !== "linux" }, async () => {
     const mark = `turn-census-test#${process.pid}`;
-    const census = new MarkedTurnCensus(new ProcfsSessionProcesses(), mark);
+    const table = new ProcfsSessionProcesses();
+    const census = new MarkedTurnCensus(table, mark, process.pid);
     await census.begin();
-    const child = spawn("setsid", ["sleep", "30"], { env: { ...process.env, [SESSION_MARK]: mark }, stdio: "ignore" });
+    const child = spawn("sleep", ["30"], { env: { ...process.env, [SESSION_MARK]: mark }, stdio: "ignore" });
+    const launcher = spawn("sh", ["-c", "setsid sleep 31 >/dev/null 2>&1 & echo $!"], {
+      env: { ...process.env, [SESSION_MARK]: mark },
+    });
+    const daemonPid = await new Promise<number>((resolve) =>
+      launcher.stdout.once("data", (chunk: Buffer) => resolve(Number(String(chunk).trim()))),
+    );
+    await new Promise<void>((resolve) => launcher.once("exit", () => resolve()));
     try {
-      await new Promise((resolve) => setTimeout(resolve, 200));
       const found = await census.end();
-      assert.deepEqual(found.map(({ command, startedThisTurn }) => ({ command, startedThisTurn })), [
-        { command: "sleep 30", startedThisTurn: true },
-      ]);
+      const byCommand = new Map(found.map((entry) => [entry.command, entry]));
+      assert.equal(byCommand.get("sleep 30")?.startedThisTurn, true);
+      assert.equal(byCommand.get("sleep 30")?.descendant, true);
+      assert.equal(byCommand.get("sleep 31")?.startedThisTurn, true);
+      assert.equal(byCommand.get("sleep 31")?.descendant, false);
     } finally {
       child.kill("SIGKILL");
+      table.signal(daemonPid, "SIGKILL");
     }
   });
 });

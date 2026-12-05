@@ -80,7 +80,7 @@ function steps(repo: string): string[] {
     "Also, when needed:",
     `     autopilot answer <id> --repo ${repo} --why "<evidence>" "<label>"   one label per question`,
     `     autopilot reply <id> --repo ${repo} --why "<reason>" "<text>"`,
-    `     autopilot order --repo ${repo} "<text>"   work every session is given until a commit's \`Order-Done: <n>\` closes it;`,
+    `     autopilot order --repo ${repo} [--for <row>] [--after <row>] "<text>"   work given to matching sessions until a commit's \`Order-Done: <n>\` closes it;`,
     "       use it, not a rule with a condition, for anything that is done once; `autopilot orders` lists them",
     `     autopilot stop --repo ${repo}      the loop exits after the current iteration; never kill it`,
     `     autopilot use <harness> [--model <id>] [--effort <value>]   the next session's agent; \`use --reset\` undoes`,

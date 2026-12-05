@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { renderUnit, unitNameFor } from "./service-unit.ts";
-import { requiredValue } from "./flags.ts";
+import { requiredValue, splitFlag } from "./flags.ts";
 import { describeSummary, summarizeJournal } from "./journal-summary.ts";
 import { describeNextSession } from "./next-session.ts";
 import { checkAnswer, checkStop, type AnswerRequest, type LoopLiveness } from "./operator-checks.ts";
@@ -27,7 +27,7 @@ const USAGE = `usage:
                                       never interrupted
   use --reset                          remove the override: the workflow's settings apply again
   stop                         finish after the current iteration, then exit
-  order <text>                 an order every session is given until a commit's \`Order-Done: <n>\` trailer closes it
+  order [--for <row>] [--after <row>] <text>   an order given to matching sessions until a commit's \`Order-Done: <n>\` closes it
   order close <n> [--why <evidence>]   close it yourself
   orders                       the open orders, then the closed ones with who closed them and on what evidence
   service print|install [run.ts flags...]   the systemd user unit that starts the loop at boot and
@@ -68,10 +68,13 @@ async function stop(runDir: RunDir): Promise<string> {
   return `stop requested: the loop (pid ${loop.pid}) exits ${now}`;
 }
 
-/** Splits `--why <reason>` off the front of an answer's arguments; the reason goes in the journal. */
+/**
+ * Splits `--why <reason>` off an answer's or reply's arguments wherever it sits; the reason goes in the journal
+ * and never into the text sent to the worker.
+ */
 export function splitWhy(args: string[]): { values: string[]; why?: string } {
-  if (args[0] !== "--why") return { values: args };
-  return { why: args[1], values: args.slice(2) };
+  const { value, rest } = splitFlag(args, "--why", "a reason for the journal");
+  return value === null ? { values: rest } : { why: value, values: rest };
 }
 
 const USE_FLAGS: Record<string, string> = {
@@ -105,18 +108,14 @@ export function useArguments(args: string[]): ChoiceOverride {
 
 /** Takes `--repo <dir>` off the arguments; the rest is the command. */
 export function splitRepo(argv: string[], cwd: string): { repoRoot: string; rest: string[] } {
-  const at = argv.indexOf("--repo");
-  if (at === -1) return { repoRoot: resolve(cwd), rest: argv };
-  const value = requiredValue(argv, "--repo", "a repository directory") ?? cwd;
-  return { repoRoot: resolve(cwd, value), rest: [...argv.slice(0, at), ...argv.slice(at + 2)] };
+  const { value, rest } = splitFlag(argv, "--repo", "a repository directory");
+  return { repoRoot: value === null ? resolve(cwd) : resolve(cwd, value), rest };
 }
 
 /** Takes `--workflow <file>` off the arguments; null when none is named. */
 export function splitWorkflow(argv: string[]): { workflow: string | null; rest: string[] } {
-  const at = argv.indexOf("--workflow");
-  if (at === -1) return { workflow: null, rest: argv };
-  const workflow = requiredValue(argv, "--workflow", "a workflow file") ?? "";
-  return { workflow, rest: [...argv.slice(0, at), ...argv.slice(at + 2)] };
+  const { value, rest } = splitFlag(argv, "--workflow", "a workflow file");
+  return { workflow: value, rest };
 }
 
 /**
@@ -164,10 +163,8 @@ export function runDirOf(repoRoot: string, workflow: Workflow, given: string | u
 
 /** Takes `--run-dir <dir>` off the arguments; null when none is named. */
 export function splitRunDir(argv: string[]): { runDir: string | null; rest: string[] } {
-  const at = argv.indexOf("--run-dir");
-  if (at === -1) return { runDir: null, rest: argv };
-  const runDir = requiredValue(argv, "--run-dir", "a run directory") ?? "";
-  return { runDir, rest: [...argv.slice(0, at), ...argv.slice(at + 2)] };
+  const { value, rest } = splitFlag(argv, "--run-dir", "a run directory");
+  return { runDir: value, rest };
 }
 
 /** The lines that say what the next session runs on, or why that cannot be said while the workflow does not read. */

@@ -183,7 +183,7 @@ async function runLoop(
     current = await rotateIfLimited(context, current);
     const startHead = await context.git.head();
     await context.emit({ type: "iteration_started", row: ready.row, head: startHead });
-    const outcome = await runSession(context, sessionChoice(context, current));
+    const outcome = await runSession(context, sessionChoice(context, current), ready.row);
     await context.emit({ type: `iteration_${outcome.kind}`, ...outcome });
     await closeDoneOrders(context, startHead);
     const verdict = tracker.record(outcome);

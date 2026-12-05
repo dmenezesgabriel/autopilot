@@ -67,4 +67,27 @@ describe("SessionOrders", () => {
       "orders/4.json: Unexpected token",
     ]);
   });
+
+  it("delivers only orders that apply to the session's active row, both at start and mid-session", async () => {
+    const source = new FakeOrderSource();
+    source.open = [
+      order(1, "Global work."),
+      { ...order(2, "Wait for SL-082."), forRow: "SL-082" },
+      { ...order(3, "Wait until SL-081 finishes."), afterRow: "SL-081" },
+    ];
+    const journal = new FakeJournal();
+    const orders = new SessionOrders(source, journal.emit, "SL-081");
+
+    assert.deepEqual((await orders.opening()).map((o) => o.id), [1]);
+    source.open = [
+      ...source.open,
+      { ...order(4, "Also for SL-082."), forRow: "SL-082" },
+      { ...order(5, "For SL-081 now."), forRow: "SL-081" },
+    ];
+    const mid = await orders.news();
+
+    assert.match(mid ?? "", /- 5: For SL-081 now\./);
+    assert.doesNotMatch(mid ?? "", /SL-082/);
+    assert.deepEqual(journal.events, [{ type: "orders_given", ids: [5] }]);
+  });
 });

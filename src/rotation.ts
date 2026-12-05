@@ -16,8 +16,14 @@ export type FallbackChain = {
   chain: AgentChoice[];
 };
 
-/** `rotation.json`: the instant each chain element may be tried again, as ISO text keyed by the choice. */
-export type RotationState = { limited: Record<string, string> };
+/** `rotation.json`: when each limited element may be tried again, plus consecutive reset-less limit strikes. */
+export type RotationState = {
+  limited: Record<string, string>;
+  /** Consecutive reset-less limits per choice; backs off `retry_after` exponentially until a turn succeeds. */
+  strikes?: Record<string, number>;
+};
+
+const MAX_BACKOFF_MULTIPLIER = 16;
 
 export type RotationPick =
   /** The session's choice is usable, or not a member of the chain: nothing to do. */
@@ -38,6 +44,16 @@ export function indexInChain(chain: readonly AgentChoice[], choice: AgentChoice)
   return chain.findIndex((element) => sameChoice(element, choice));
 }
 
+/** Whether a limit verdict names no reset time of its own (so retry timing relies on `retry_after`). */
+export function isResetless(limit: RateLimitVerdict): boolean {
+  return limit.kind === "poll" || limit.kind === "monthly" || (limit.kind === "weekly" && limit.wakeAt === null);
+}
+
+/** Exponential backoff for consecutive reset-less limits: 1x, 2x, 4x, 8x, capped at 16x. */
+export function backoffMs(baseMs: number, strikes: number): number {
+  return baseMs * Math.min(MAX_BACKOFF_MULTIPLIER, 2 ** Math.max(0, strikes - 1));
+}
+
 /** When a limited choice may be tried again: its own reset time, else `retryAfterMs` from now. */
 export function limitUntil(limit: RateLimitVerdict, now: Date, retryAfterMs: number): Date {
   if (limit.kind === "until") return limit.wakeAt;
@@ -49,24 +65,44 @@ export function limitUntil(limit: RateLimitVerdict, now: Date, retryAfterMs: num
  * Whether the limit a session just hit ends the iteration so the next session runs elsewhere. Only a
  * choice that is a chain member rotates, so an operator override outside the chain behaves as it always
  * did; and only a wait that outruns `minWaitMs`, because a yield abandons the session's in-flight work
- * while a short wait is slept off keeping it. An unknown reset counts as `retryAfterMs` of waiting, so
- * `retry_after_minutes` at or under `min_wait_minutes` makes poll, monthly and reset-less weekly limits
- * sleep-poll in-session instead of rotating.
+ * while a short wait is slept off keeping it. An unknown reset counts as `retryAfterMs` (backed off on
+ * consecutive reset-less hits), so `retry_after_minutes` at or under `min_wait_minutes` makes poll,
+ * monthly and reset-less weekly limits sleep-poll in-session instead of rotating.
  */
 export function rotateAfterLimit(
   fb: FallbackChain,
   current: AgentChoice,
   limit: RateLimitVerdict,
   now: Date,
+  strikes = 1,
 ): { until: Date } | null {
   if (indexInChain(fb.chain, current) === -1) return null;
-  const until = limitUntil(limit, now, fb.retryAfterMs);
+  const retryMs = isResetless(limit) ? backoffMs(fb.retryAfterMs, strikes) : fb.retryAfterMs;
+  const until = limitUntil(limit, now, retryMs);
   if (until.getTime() - now.getTime() <= fb.minWaitMs) return null;
   return { until };
 }
 
 export function markLimited(state: RotationState, choice: AgentChoice, until: Date): void {
   state.limited[keyOf(choice)] = until.toISOString();
+}
+
+/** Increments consecutive reset-less limit strikes for `choice` and returns the new count. */
+export function recordResetlessStrike(state: RotationState, choice: AgentChoice): number {
+  state.strikes ??= {};
+  const key = keyOf(choice);
+  const next = (state.strikes[key] ?? 0) + 1;
+  state.strikes[key] = next;
+  return next;
+}
+
+/** Clears consecutive reset-less limit strikes for `choice`; returns true when any were cleared. */
+export function clearStrikes(state: RotationState, choice: AgentChoice): boolean {
+  const key = keyOf(choice);
+  if (state.strikes === undefined || !(key in state.strikes)) return false;
+  delete state.strikes[key];
+  if (Object.keys(state.strikes).length === 0) delete state.strikes;
+  return true;
 }
 
 function usableAt(limited: Record<string, string>, element: AgentChoice): Date | null {
@@ -154,5 +190,21 @@ export function parseRotationFile(text: string, path: string): RotationState {
       throw refusal(`has an until that is not an ISO time at ${JSON.stringify(key)}`);
     }
   }
-  return { limited: limited as Record<string, string> };
+  const strikes = parseStrikes((parsed as Record<string, unknown>)["strikes"], refusal);
+  return strikes === undefined
+    ? { limited: limited as Record<string, string> }
+    : { limited: limited as Record<string, string>, strikes };
+}
+
+function parseStrikes(raw: unknown, refusal: (why: string) => Error): Record<string, number> | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw refusal("has an invalid strikes mapping");
+  }
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+      throw refusal(`has an invalid strike count at ${JSON.stringify(key)}`);
+    }
+  }
+  return raw as Record<string, number>;
 }

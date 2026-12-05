@@ -17,9 +17,18 @@ import { ensurePrivateDir } from "./private-dir.ts";
 /** The git trailer a worker's commit carries for each order it completes, as `Order-Done: 3`. */
 export const ORDER_TRAILER = "Order-Done";
 
-export type Order = { id: number; text: string; openedAt: string };
+/** Optional backlog-row filter so future-slice orders wait out of the active session's prompt. */
+export type OrderScope = { forRow?: string; afterRow?: string };
+export type Order = { id: number; text: string; openedAt: string; forRow?: string; afterRow?: string };
 export type OrderClosure = { id: number; result: string; by: string; closedAt: string };
 export type CloseOutcome = "closed" | "already closed" | "unknown";
+
+/** Whether `order` should be delivered to a session working on `row`. */
+export function orderAppliesTo(order: Order, row: string): boolean {
+  if (order.forRow !== undefined && order.forRow !== row) return false;
+  if (order.afterRow !== undefined && order.afterRow === row) return false;
+  return true;
+}
 
 const OPEN_FILE = /^(\d+)\.json$/;
 const CLOSED_FILE = /^(\d+)\.closed\.json$/;
@@ -38,9 +47,9 @@ export class OrderBook {
    * @example
    * await new OrderBook(".autopilot-run").open("Fix DEF-201 before the next slice.", new Date()); // { id: 1, ... }
    */
-  async open(text: string, now: Date): Promise<Order> {
+  async open(text: string, now: Date, scope: OrderScope = {}): Promise<Order> {
     await ensurePrivateDir(this.dir);
-    return this.claimNumber(text, now, (await this.numbers(OPEN_FILE)).reduce((max, id) => Math.max(max, id), 0) + 1);
+    return this.claimNumber(text, now, scope, (await this.numbers(OPEN_FILE)).reduce((max, id) => Math.max(max, id), 0) + 1);
   }
 
   /** Closes an order with what shows it done; the first close stands and a later one changes nothing. */
@@ -64,10 +73,16 @@ export class OrderBook {
   }
 
   /** Two orders opened at once may pick the same number; the one whose file exists first keeps it. */
-  private async claimNumber(text: string, now: Date, id: number): Promise<Order> {
-    const order: Order = { id, text, openedAt: now.toISOString() };
+  private async claimNumber(text: string, now: Date, scope: OrderScope, id: number): Promise<Order> {
+    const order: Order = {
+      id,
+      text,
+      openedAt: now.toISOString(),
+      ...(scope.forRow === undefined ? {} : { forRow: scope.forRow }),
+      ...(scope.afterRow === undefined ? {} : { afterRow: scope.afterRow }),
+    };
     if (await createOnly(join(this.dir, `${id}.json`), JSON.stringify(order))) return order;
-    return this.claimNumber(text, now, id + 1);
+    return this.claimNumber(text, now, scope, id + 1);
   }
 
   private async numbers(pattern: RegExp): Promise<number[]> {

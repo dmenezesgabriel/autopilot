@@ -4,7 +4,14 @@ import { commandLineOf, type SessionProcesses } from "./session-reaper.ts";
 export type MarkedProcessSource = Pick<SessionProcesses, "marked">;
 
 /** One of the session's processes alive when a turn ended. */
-export type TurnProcess = { pid: number; command: string; startedThisTurn: boolean };
+export type TurnProcess = {
+  pid: number;
+  ppid: number | null;
+  command: string;
+  startedThisTurn: boolean;
+  /** True when the agent process is an ancestor; false for the agent itself or a reparented daemon. */
+  descendant: boolean;
+};
 
 /** Which of a session's processes a turn left running: read at the turn's start and again at its end. */
 export interface TurnCensus {
@@ -15,11 +22,11 @@ export interface TurnCensus {
 /**
  * Records what a turn left running, to measure whether the loop can tell a job the agent walked away from
  * (40% of the orchestrator's hand-written replies, 2026-11-14 to 2026-12-03, told an agent that ended its
- * turn that its own job was still running) from the agent's long-lived helpers, which carry the same mark.
- * The test it records is "started during the turn": a helper is already running when the turn begins.
+ * turn that its own job was still running) from the agent's long-lived helpers and reparented daemons,
+ * which carry the same mark.
  *
  * @example
- * const census = new MarkedTurnCensus(new ProcfsSessionProcesses(), session.mark);
+ * const census = new MarkedTurnCensus(new ProcfsSessionProcesses(), session.mark, spawned.pid);
  * await census.begin(); await agent.prompt(blocks); await census.end();
  */
 export class MarkedTurnCensus implements TurnCensus {
@@ -28,6 +35,7 @@ export class MarkedTurnCensus implements TurnCensus {
   constructor(
     private readonly processes: MarkedProcessSource,
     private readonly mark: string,
+    private readonly agentPid?: number,
   ) {}
 
   async begin(): Promise<void> {
@@ -37,6 +45,27 @@ export class MarkedTurnCensus implements TurnCensus {
 
   async end(): Promise<TurnProcess[]> {
     const live = await this.processes.marked(this.mark);
-    return live.map(({ pid, argv }) => ({ pid, command: commandLineOf(argv), startedThisTurn: !this.before.has(pid) }));
+    const parents = new Map(live.map((entry) => [entry.pid, entry.ppid ?? null]));
+    return live.map(({ pid, ppid, argv }) => ({
+      pid,
+      ppid: ppid ?? null,
+      command: commandLineOf(argv),
+      startedThisTurn: !this.before.has(pid),
+      descendant: isDescendant(pid, this.agentPid, parents),
+    }));
   }
+}
+
+/** Walks parent pointers among the session's marked processes to see whether `pid` sits under `agentPid`. */
+function isDescendant(pid: number, agentPid: number | undefined, parents: ReadonlyMap<number, number | null>): boolean {
+  if (agentPid === undefined || pid === agentPid) return false;
+  const seen = new Set<number>([pid]);
+  let current = parents.get(pid) ?? null;
+  while (current !== null) {
+    if (current === agentPid) return true;
+    if (seen.has(current)) return false;
+    seen.add(current);
+    current = parents.get(current) ?? null;
+  }
+  return false;
 }
