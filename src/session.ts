@@ -27,6 +27,7 @@ import { OrderBook, ordersPrompt, type Order } from "./orders.ts";
 import { SessionOrders } from "./session-orders.ts";
 import { newSessionMark, ProcfsSessionProcesses, REAP_TIMING, reapSession, SESSION_MARK } from "./session-reaper.ts";
 import { MarkedTurnCensus } from "./turn-census.ts";
+import { executeModeOf } from "./workflow.ts";
 
 const BACKGROUND_POLL_MS = 10_000;
 
@@ -248,7 +249,7 @@ async function iterationDepsOf(
     planFollowUp: planFollowUpOf(context),
     planEndsWithTurn: choice.profile.exitPlan === null,
     timing: choice.profile.timing,
-    bypassMode: context.workflow.executeModes[choice.profile.name] ?? choice.profile.bypassMode,
+    bypassMode: executeModeOf(context.workflow, choice.profile.name).mode,
     classifyError: choice.profile.classifyError,
     limitProbe: choice.profile.usesClaudeAccounts
       ? limitProbeFor(context.workflow.limitProbe)

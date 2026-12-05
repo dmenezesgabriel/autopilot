@@ -1,6 +1,6 @@
 import { messageOf } from "./error-message.ts";
 import { readFile } from "node:fs/promises";
-import { AGENT_NAMES } from "./agents/index.ts";
+import { AGENT_NAMES, profileFor } from "./agents/index.ts";
 import { EVENT_NAMES, defaultWakeEvents, isEventName, type EventName } from "./event-registry.ts";
 import { asObject, bool, fail, lines, list, number, onlyKeys, optionalText, oneOf, regex, text, type Obj } from "./shape.ts";
 import type { WrapperRule } from "./process-wrapper.ts";
@@ -200,6 +200,19 @@ function harnessTable(raw: Obj, name: string): Record<string, HarnessSettings> {
     settings[harness] = { model: optionalText(obj, "model", where), effort: optionalText(obj, "effort", where), command: optionalText(obj, "command", where) };
   }
   return settings;
+}
+
+/**
+ * The mode an approved plan runs in on `harness`: the workflow's `modes.execute`, else the harness's own, with
+ * `own` saying which, so that what a session runs and what `autopilot validate` prints are decided in one place.
+ *
+ * @example
+ * executeModeOf(workflow, "devin"); // => { mode: "bypass", own: true } when the workflow sets none
+ */
+export function executeModeOf(workflow: Workflow, harness: string): { mode: string; own: boolean } {
+  const set = workflow.executeModes[harness];
+  if (set !== undefined) return { mode: set, own: false };
+  return { mode: profileFor(harness).bypassMode, own: true };
 }
 
 /** `harnesses.<name>.modes.execute`: the harness's own name for the mode an approved plan runs in. */

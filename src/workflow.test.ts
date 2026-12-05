@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { loadWorkflow, parseWorkflow, WORKFLOW_SCHEMA_VERSION } from "./workflow.ts";
+import { executeModeOf, loadWorkflow, parseWorkflow, WORKFLOW_SCHEMA_VERSION } from "./workflow.ts";
 
 /** A workflow with the schema version stated, as every real file has; `parseRaw` is for the cases about the version itself. */
 const parse = (yaml: string) => parseWorkflow(`version: 1\n${yaml}`, "autopilot.yaml");
@@ -91,8 +91,8 @@ describe("parseWorkflow refusals", () => {
   it("refuses a value of the wrong shape and quotes it", () => {
     assert.throws(() => parse("limits: { probe: cmd }"), /limits\.probe: expected one of cam, none, got "cmd"/);
     assert.throws(() => parse("rules: [1]"), /rules: expected a list of strings, got \[1\]/);
-    assert.throws(() => parse("harness: gpt"), /harness: expected one of claude, devin, opencode, got "gpt"/);
-    assert.throws(() => parse("harnesses: { gpt: {} }"), /harnesses\.gpt: expected a known harness \(claude, devin, opencode\), got "gpt"/);
+    assert.throws(() => parse("harness: gpt"), /harness: expected one of claude, devin, opencode, agy, got "gpt"/);
+    assert.throws(() => parse("harnesses: { gpt: {} }"), /harnesses\.gpt: expected a known harness \(claude, devin, opencode, agy\), got "gpt"/);
     assert.throws(() => parse("harnesses: { devin: { modle: x } }"), /harnesses\.devin: unknown key "modle"; expected one of model, effort, command/);
   });
 
@@ -241,7 +241,7 @@ limits: { fallback: { chain: [{ harness: devin }, { harness: claude }] } }
     );
     assert.throws(
       () => fb(`{ chain: [{ harness: devin }, { harness: gpt }] }`),
-      /limits\.fallback\.chain\[1\]\.harness: expected one of claude, devin, opencode, got "gpt"/,
+      /limits\.fallback\.chain\[1\]\.harness: expected one of claude, devin, opencode, agy, got "gpt"/,
     );
   });
 
@@ -283,5 +283,15 @@ describe("the schema version", () => {
     const workflow = await loadWorkflow("/nonexistent/autopilot.yaml", false);
 
     assert.equal(workflow.schemaVersion, 1);
+  });
+});
+
+describe("executeModeOf", () => {
+  it("is the workflow's modes.execute when set, else the harness's own, and says which", () => {
+    const workflow = parse("harnesses:\n  claude: { modes: { execute: acceptEdits } }\n");
+
+    assert.deepEqual(executeModeOf(workflow, "claude"), { mode: "acceptEdits", own: false });
+    assert.deepEqual(executeModeOf(workflow, "agy"), { mode: "default", own: true });
+    assert.deepEqual(executeModeOf(workflow, "devin"), { mode: "bypass", own: true });
   });
 });

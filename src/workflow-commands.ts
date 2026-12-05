@@ -13,7 +13,7 @@ import { formatSimulation, simulate } from "./simulate.ts";
 import { STARTER_WORKFLOW } from "./starter-workflow.ts";
 import { readWaitCursor, nextWantedLine, writeWaitCursor } from "./wait.ts";
 import { followLines, shouldWake, sizeOf } from "./watch.ts";
-import { DEFAULT_WORKFLOW_FILE, loadWorkflow, type Workflow } from "./workflow.ts";
+import { DEFAULT_WORKFLOW_FILE, executeModeOf, loadWorkflow, type Workflow } from "./workflow.ts";
 import { summarizeJournal } from "./journal-summary.ts";
 
 type Located = { repoRoot: string; workflowPath: string; workflowFlag: string | null; rest: string[] };
@@ -186,8 +186,14 @@ export async function readVersion(): Promise<string> {
 }
 
 function harnessSummary(workflow: Workflow): string {
-  const set = Object.entries(workflow.harnesses).map(([name, s]) => `${name}: model ${s.model ?? "default"}, effort ${s.effort ?? "default"}, execute mode ${workflow.executeModes[name] ?? "default"}`);
+  const set = Object.entries(workflow.harnesses).map(([name, s]) => `${name}: model ${s.model ?? "default"}, effort ${s.effort ?? "default"}, execute mode ${describeExecuteMode(workflow, name)}`);
   return set.length === 0 ? "" : ` (${set.join("; ")})`;
+}
+
+/** The mode itself, never "default": agy has a mode by that name, and a harness's own mode has a name of its own. */
+function describeExecuteMode(workflow: Workflow, harness: string): string {
+  const { mode, own } = executeModeOf(workflow, harness);
+  return own ? `${mode} (the harness's own)` : mode;
 }
 
 function describeBacklog(workflow: Workflow): string {

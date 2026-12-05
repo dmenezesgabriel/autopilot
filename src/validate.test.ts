@@ -27,4 +27,14 @@ describe("autopilot validate: what it says of a file and of the next session", (
 
     assert.match(await validate(["--repo", repo]), /next session: claude, model haiku, effort default\n  override in choice\.json/);
   });
+
+  // It printed "execute mode default" for a devin session that runs in `bypass`; agy has a mode named `default`.
+  it("names the mode an approved plan runs in, the harness's own when the workflow sets none", async () => {
+    await writeFile(join(repo, "autopilot.yaml"), "version: 1\nharnesses:\n  devin: { model: swe-2-high }\n  claude: { modes: { execute: acceptEdits } }\n");
+
+    const said = await validate(["--repo", repo]);
+
+    assert.match(said, /devin: model swe-2-high, effort default, execute mode bypass \(the harness's own\)/);
+    assert.match(said, /claude: model default, effort default, execute mode acceptEdits\)/);
+  });
 });
