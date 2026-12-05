@@ -6,7 +6,7 @@ import { GitCli } from "./git-probe.ts";
 import { buildReport, formatReport } from "./report.ts";
 import { readTranscripts } from "./transcript-stats.ts";
 import type { ChoiceOverride } from "./agent-choice.ts";
-import { profileFor } from "./agents/index.ts";
+import { AGENT_NAMES, profileFor } from "./agents/index.ts";
 import { homedir } from "node:os";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -22,7 +22,7 @@ const USAGE = `usage:
   status                       what runs, what waits, what finished, what was decided
   answer <id> [--why <reason>] <label>...   one label per question of a needs_answer event
   reply  <id> [--why <reason>] <text>       the free-text reply to a needs_reply event
-  use <harness> [--model <id>] [--effort <value>]  run the next session on that harness (claude, devin, opencode);
+  use <harness> [--model <id>] [--effort <value>]  run the next session on that harness (${AGENT_NAMES.join(", ")});
                                       anything not said comes from the workflow; a running session is
                                       never interrupted
   use --reset                          remove the override: the workflow's settings apply again

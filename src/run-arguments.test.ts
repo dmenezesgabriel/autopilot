@@ -53,8 +53,8 @@ describe("parseArguments harness, model and effort", () => {
   });
 
   it("refuses an unknown harness and a flag with no harness, naming the valid ones", () => {
-    assert.throws(() => parse(["--harness", "gpt"]), (error: Error) => error.message.includes('harness must be one of claude, devin, opencode, got "gpt"'));
-    assert.throws(() => parse(["--harness"]), (error: Error) => error.message.includes("harness must be one of claude, devin, opencode, got none"));
+    assert.throws(() => parse(["--harness", "gpt"]), (error: Error) => error.message.includes('harness must be one of claude, devin, opencode, agy, got "gpt"'));
+    assert.throws(() => parse(["--harness"]), (error: Error) => error.message.includes("harness must be one of claude, devin, opencode, agy, got none"));
   });
 
   it("takes the model and the effort from their flags, and leaves them null when not given", () => {

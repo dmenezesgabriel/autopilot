@@ -1,6 +1,6 @@
 # autopilot
 
-A command-line tool that drives an ACP coding agent (Claude through `claude-agent-acp`, Devin through `devin acp`) through a repository's backlog: a fresh session per backlog row, in plan mode, handed the repository's prompt file, its questions answered by an orchestrator or by rules the repository wrote, until it commits with a clean tree; then the next session. It contains no model. Its journal (`events.jsonl`) is the only state, so a restarted loop loses nothing.
+A command-line tool that drives an ACP coding agent (Claude through `claude-agent-acp`, Devin through `devin acp`, opencode through `opencode acp`, Antigravity through `agy acp`) through a repository's backlog: a fresh session per backlog row, in plan mode, handed the repository's prompt file, its questions answered by an orchestrator or by rules the repository wrote, until it commits with a clean tree; then the next session. It contains no model. Its journal (`events.jsonl`) is the only state, so a restarted loop loses nothing.
 
 Install it once; each repository keeps one file, `autopilot.yaml`, and no copy of the code. What the file can say is in [docs/workflow.md](docs/workflow.md); why it works this way, with the measurements, is in [docs/rationale.md](docs/rationale.md); how an orchestrating agent runs it is in [docs/ORCHESTRATOR.md](docs/ORCHESTRATOR.md).
 
@@ -73,7 +73,7 @@ on:
 | `src/cli.ts`, `bin/autopilot.js` | the one command and its routing |
 | `src/run.ts`, `src/session.ts`, `src/iteration.ts`, `src/decide.ts` | the loop, one session, one iteration, and the one place a turn's end becomes an action |
 | `src/workflow*.ts`, `src/conditions.ts`, `src/event-registry.ts`, `src/simulate.ts` | the workflow schema, its handlers and engine, and the list of events |
-| `src/agents/claude`, `src/agents/devin` | what differs between agents on the wire: profile, dialect, signals, limit text |
+| `src/agents/claude`, `src/agents/devin`, `src/agents/opencode`, `src/agents/agy` | what differs between agents on the wire: profile, dialect, signals, limit text |
 | `src/preflight.ts`, `src/limit-probe.ts` | what holds a session back; the account probe |
 | `src/report*.ts`, `src/transcript-stats.ts`, `src/watch.ts`, `src/wait.ts`, `src/guide.ts` | `report`, `watch`, `wait`, `guide` |
 | `src/service-unit.ts`, `src/signal-journal.ts` | the systemd unit and the signal line in the journal |

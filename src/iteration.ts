@@ -196,19 +196,20 @@ async function worldOf(
 type Next = { prompt: PromptBlock[] } | { outcome: IterationOutcome };
 
 /**
- * An agent without a plan-exit request ends its plan turn by stopping: the words of that turn are the plan, and
- * the loop declines no exit because none was asked, so it marks the plan as handed over the way a declined exit
- * does and {@link decide} approves it. Nothing is taken when the agent proposed a plan itself, said nothing, or
- * stopped for any reason other than finishing its turn.
+ * An agent without a plan-exit request ends its plan turn by stopping: the plan is the one it proposed (agy
+ * writes it to a feedback artifact and ends with a pointer to that file), or else the words of that turn
+ * (opencode states it in its message). The loop declines no exit because none was asked, so it marks the plan as
+ * handed over the way a declined exit does and {@link decide} approves it. Nothing is taken when the turn has no
+ * plan or stopped for any reason other than finishing its turn.
  */
 function adoptPlanSaid(deps: IterationDeps, end: TurnEnd): void {
   const { ledger } = deps;
   if (!deps.planEndsWithTurn || deps.planFollowUp === null) return;
   if (end.kind !== "stopped" || end.reason !== "end_turn") return;
-  if (ledger.mode !== PLAN_MODE || ledger.proposedPlan !== null) return;
-  const said = ledger.lastMessage();
-  if (said === "") return;
-  ledger.proposedPlan = said;
+  if (ledger.mode !== PLAN_MODE) return;
+  const plan = ledger.proposedPlan ?? ledger.lastMessage();
+  if (plan === "") return;
+  ledger.proposedPlan = plan;
   ledger.planDeclined = true;
 }
 

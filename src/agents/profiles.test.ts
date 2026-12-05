@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { CLAUDE_PROFILE } from "./claude/profile.ts";
 import { DEVIN_PROFILE } from "./devin/profile.ts";
+import { AGY_PROFILE } from "./agy/profile.ts";
 import { OPENCODE_PROFILE } from "./opencode/profile.ts";
 import { AGENT_NAMES, profileFor } from "./index.ts";
 
@@ -28,8 +29,16 @@ describe("agent profiles and the account probe", () => {
     assert.notEqual(DEVIN_PROFILE.exitPlan, null);
   });
 
+  it("gives agy no plan exit and no shell to probe, carries out a plan in `default`, and reads no limit it has not seen", () => {
+    assert.equal(AGY_PROFILE.exitPlan, null);
+    assert.equal(AGY_PROFILE.bypassMode, "default");
+    assert.equal(AGY_PROFILE.probesShellLiveness, false);
+    assert.equal(AGY_PROFILE.usesClaudeAccounts, false);
+    assert.equal(AGY_PROFILE.classifyError({ message: "429 RESOURCE_EXHAUSTED" }, new Date()), null);
+  });
+
   it("names every profile for `--agent`, and finds each by its name", () => {
-    assert.deepEqual([...AGENT_NAMES], ["claude", "devin", "opencode"]);
+    assert.deepEqual([...AGENT_NAMES], ["claude", "devin", "opencode", "agy"]);
     for (const name of AGENT_NAMES) assert.equal(profileFor(name).name, name);
   });
 });

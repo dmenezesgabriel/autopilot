@@ -13,11 +13,12 @@ backlog:
   file: docs/backlog.md
   marker: "← next"                 # the table row carrying this text is the next one
 
-# harness: claude                  # claude | devin | opencode: the program that drives sessions
+# harness: claude                  # claude | devin | opencode | agy: the program that drives sessions
 # harnesses:                       # each harness's own settings; a flag or "autopilot use" overrides one field
 #   claude: { model: sonnet, effort: high, modes: { execute: bypassPermissions } }
 #   devin: { model: swe-2-high, command: devin, modes: { execute: bypass } }
 #   opencode: { model: opencode/deepseek-v4.1-flash-free, modes: { execute: build } }   # modes.execute left out: that harness's own default
+#   agy: { model: gemini-4-hydrogen, effort: high, modes: { execute: default } }
 
 # Every session starts in plan mode; once the plan is approved the session switches to its harness's
 # execute mode (harnesses.<name>.modes.execute) and is sent "send". The order is fixed: execute is after plan.

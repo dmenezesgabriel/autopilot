@@ -216,6 +216,27 @@ describe("runIteration for an agent whose plan ends its turn", () => {
 
     assert.equal(agent.promptTexts()[1], `${FOLLOW_UP}\n\n${APPROVED}\n\nthe agent's own`);
   });
+
+  // agy writes its plan to a feedback artifact and ends the plan turn with a pointer to that file: four of four
+  // measured plan turns on agy 1.5.25 (2026-12-05) did so, so the pointer is not the plan.
+  it("approves the plan an agent without a plan exit proposed, not the words it ended the turn with", async () => {
+    const { deps, agent } = build((parts) => [
+      () => {
+        parts.ledger.apply({ type: "plan_proposed", plan: "1. create hi.txt\n2. commit" });
+        parts.ledger.apply({ type: "agent_message", text: "I have created the implementation plan at implementation_plan.md." });
+        return "end_turn";
+      },
+      commitsInBypass(parts),
+    ]);
+    deps.planFollowUp = FOLLOW_UP;
+    deps.planEndsWithTurn = true;
+
+    const outcome = await runIteration(deps);
+
+    assert.deepEqual(agent.modes, ["plan", "bypassPermissions"]);
+    assert.equal(agent.promptTexts()[1], `${FOLLOW_UP}\n\n${APPROVED}\n\n1. create hi.txt\n2. commit`);
+    assert.equal(outcome.kind, "done");
+  });
 });
 
 describe("runIteration", () => {
