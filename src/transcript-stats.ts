@@ -73,7 +73,8 @@ export async function readTranscript(path: string, file: string): Promise<Transc
   return stats;
 }
 
-function openTranscriptStream(path: string): Readable {
+/** Opens a raw `.jsonl` or gzipped `.jsonl.gz` transcript as a readable stream, forwarding read errors. */
+export function openTranscriptStream(path: string): Readable {
   const source = createReadStream(path);
   if (!path.endsWith(".gz")) return source;
   const gunzip = createGunzip();

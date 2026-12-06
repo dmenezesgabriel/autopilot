@@ -13,6 +13,12 @@ import { join } from "node:path";
  */
 export const DEFAULT_RUN_DIR = ".autopilot-run";
 
+/** Recorded in `PAUSE` while the operator holds the loop between iterations or freezes ask timeouts. */
+export type PauseState = { reason: string | null; at: string };
+
+/** Recorded in `steer.json` when the operator redirects a running turn mid-flight. */
+export type SteerMessage = { text: string; why?: string; at: string };
+
 /** The files the loop and `ctl` share, all under one directory that git ignores. */
 export class RunDir {
   constructor(readonly path: string) {}
@@ -91,6 +97,71 @@ export class RunDir {
     await rm(join(this.path, "STOP"), { force: true });
   }
 
+  /** Holds the loop between iterations and freezes pending ask timeouts until {@link clearPause}. */
+  async requestPause(reason?: string): Promise<PauseState> {
+    await ensurePrivateDir(this.path);
+    const state: PauseState = {
+      reason: reason !== undefined && reason.trim() !== "" ? reason.trim() : null,
+      at: new Date().toISOString(),
+    };
+    const temporary = join(this.path, "PAUSE.tmp");
+    await writeFile(temporary, JSON.stringify(state));
+    await rename(temporary, join(this.path, "PAUSE"));
+    return state;
+  }
+
+  /** Current pause state, or null when the loop is not paused. */
+  async readPause(): Promise<PauseState | null> {
+    const text = await readTextIfPresent(join(this.path, "PAUSE"));
+    if (text === null) return null;
+    try {
+      const parsed = JSON.parse(text) as { reason?: unknown; at?: unknown };
+      return {
+        reason: typeof parsed.reason === "string" && parsed.reason !== "" ? parsed.reason : null,
+        at: typeof parsed.at === "string" ? parsed.at : "",
+      };
+    } catch {
+      return { reason: text.trim() || null, at: "" };
+    }
+  }
+
+  async clearPause(): Promise<void> {
+    await rm(join(this.path, "PAUSE"), { force: true });
+  }
+
+  /** Queues a mid-turn redirect for the live loop to cancel the current turn and deliver at once. */
+  async writeSteer(text: string, why?: string): Promise<SteerMessage> {
+    await ensurePrivateDir(this.path);
+    const message: SteerMessage = { text, ...(why === undefined ? {} : { why }), at: new Date().toISOString() };
+    const temporary = join(this.path, "steer.json.tmp");
+    await writeFile(temporary, JSON.stringify(message));
+    await rename(temporary, join(this.path, "steer.json"));
+    return message;
+  }
+
+  /** Reads and clears a pending steer message, or returns null when none is waiting. */
+  async takeSteer(): Promise<SteerMessage | null> {
+    const path = join(this.path, "steer.json");
+    const text = await readTextIfPresent(path);
+    if (text === null) return null;
+    await rm(path, { force: true });
+    try {
+      const parsed = JSON.parse(text) as { text?: unknown; why?: unknown; at?: unknown };
+      if (typeof parsed.text !== "string" || parsed.text === "") return null;
+      return {
+        text: parsed.text,
+        ...(typeof parsed.why === "string" ? { why: parsed.why } : {}),
+        at: typeof parsed.at === "string" ? parsed.at : "",
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async clearSteer(): Promise<void> {
+    await rm(join(this.path, "steer.json"), { force: true });
+  }
+
   /**
    * Records this process as the loop; refuses when another live loop already
    * owns the directory. A stop request belongs to the loop that was running:
@@ -110,6 +181,7 @@ export class RunDir {
     }
     await writeFile(join(this.path, "loop.pid"), String(pid));
     await this.clearStop();
+    await this.clearSteer();
   }
 
   async lockHolder(): Promise<number | null> {

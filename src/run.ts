@@ -146,6 +146,7 @@ function preflightDeps(context: LoopContext): PreflightDeps {
     readHost: () => readHostReadings(context.runDir.path),
     readProcs: readProcEntries,
     stopRequested: () => context.runDir.stopRequested(),
+    readPause: () => context.runDir.readPause(),
     clock: systemClock,
     emit: context.emit,
     recheckMs: MINUTE,
@@ -275,7 +276,13 @@ async function loopContextOf(args: RunArguments, workflow: Workflow, runDir: Run
     commandOverride: null,
     runDir,
     git: new GitCli(args.repoRoot),
-    mailbox: new Mailbox(files, systemClock, DEFAULT_TIMING, nextAskNumber(await runDir.readEvents())),
+    mailbox: new Mailbox(
+      files,
+      systemClock,
+      DEFAULT_TIMING,
+      nextAskNumber(await runDir.readEvents()),
+      async () => (await runDir.readPause()) !== null,
+    ),
     emit: (event) => files.appendEvent(event),
   };
 }

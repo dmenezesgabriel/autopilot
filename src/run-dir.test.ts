@@ -122,6 +122,23 @@ describe("RunDir stop and lock", () => {
 
     assert.equal(await runDir.lockHolder(), 222);
   });
+
+  it("writes, reads, and clears a PAUSE marker with its reason, surviving restarts until resumed", async () => {
+    const runDir = new RunDir(dir);
+    assert.equal(await runDir.readPause(), null);
+
+    await runDir.requestPause("waiting for device USB re-plug");
+    const paused = await runDir.readPause();
+    assert.equal(paused?.reason, "waiting for device USB re-plug");
+    assert.equal(typeof paused?.at, "string");
+
+    // Restarting the loop must keep PAUSE intact until explicitly resumed.
+    await runDir.acquireLock(333, () => false);
+    assert.equal((await runDir.readPause())?.reason, "waiting for device USB re-plug");
+
+    await runDir.clearPause();
+    assert.equal(await runDir.readPause(), null);
+  });
 });
 
 describe("RunDir choice file", () => {

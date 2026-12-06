@@ -787,3 +787,61 @@ describe("runIteration turn census", () => {
     });
   });
 });
+
+describe("runIteration operator steer", () => {
+  it("cancels the active turn on a steer, journals turn_steered, and sends the redirect in the same session", async () => {
+    let steerSent = false;
+    const { deps, agent, clock, events, askReply } = build((parts) => [
+      async () => {
+        parts.ledger.mode = "bypass";
+        clock.tickAll();
+        // Let the async steer poller resolve and call agent.cancel().
+        await Promise.resolve();
+        await Promise.resolve();
+        return "cancelled" as const;
+      },
+      commitsInBypass(parts),
+    ]);
+    deps.pollSteer = async () => {
+      if (steerSent) return null;
+      steerSent = true;
+      return { text: "Stop that test; run unit tests instead.", why: "tablet unplugged" };
+    };
+
+    const outcome = await runIteration(deps);
+
+    assert.equal(outcome.kind, "done");
+    assert.equal(agent.cancelCount, 1);
+    assert.equal(askReply.calls.length, 0);
+    assert.equal(agent.promptTexts()[1], "Stop that test; run unit tests instead.");
+    assert.deepEqual(events.find((e) => e.type === "turn_steered"), {
+      type: "turn_steered",
+      text: "Stop that test; run unit tests instead.",
+      why: "tablet unplugged",
+    });
+  });
+
+  it("abandons as crashed if an agent ignores the steer cancel past the next silence tick", async () => {
+    let steerSent = false;
+    const { deps, agent, clock } = build(() => [
+      () => new Promise(() => {
+        // Trigger steer poll, then advance to the next silence tick without settling prompt().
+        clock.tickAll();
+        setTimeout(() => {
+          clock.advance(TIMING.watchEveryMs);
+          clock.tickAll();
+        }, 10);
+      }),
+    ]);
+    deps.pollSteer = async () => {
+      if (steerSent) return null;
+      steerSent = true;
+      return { text: "Redirect now" };
+    };
+
+    const outcome = await runIteration(deps);
+
+    assert.equal(agent.cancelCount, 1);
+    assert.deepEqual(outcome, { kind: "crashed" });
+  });
+});

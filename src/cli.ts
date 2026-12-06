@@ -24,6 +24,10 @@ usage: autopilot <command> [--repo <dir>] ...
   use <harness> [--model <id>] [--effort <value>] | use --reset
   order <text> | order close <n> [--why <evidence>]   work for the worker, given every session until done
   orders             the open and closed orders
+  tail [--turns n] [--tools n] [--chars n] [--json]   readable recent turns and tool calls from the newest transcript
+  pause [--why <reason>]   hold before the next iteration and freeze ask timeouts until resumed
+  resume                   clear a pause so the loop continues
+  steer [--why <reason>] <text>     cancel the running turn, keep the session alive, and send <text> next
   stop
   report [--json]
   service print|install [run flags]

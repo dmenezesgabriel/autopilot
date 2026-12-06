@@ -130,6 +130,24 @@ describe("Mailbox.askReply", () => {
     assertContains(reply, "exit_plan_mode");
     assertContains(files.eventTypes(), "reply_defaulted");
   });
+
+  it("freezes overdue and default timeouts while paused, then still delivers a reply when it arrives", async () => {
+    const files = new FakeMailboxFiles();
+    let paused = true;
+    const clock = new FakeClock((now) => {
+      // Stays paused well past defaultAfterMs (60s in TIMING), then replies while still paused.
+      if (now >= 5 * 60_000) files.answers.set("r1", { answer: "tablet is back, continue" });
+    });
+
+    const reply = await new Mailbox(files, clock, TIMING, 1, async () => paused).askReply(
+      "no_commit",
+      "Waiting for tablet.",
+    );
+
+    assert.equal(reply, "tablet is back, continue");
+    assert.equal(files.eventTypes().includes("needs_answer_overdue"), false);
+    assert.equal(files.eventTypes().includes("reply_defaulted"), false);
+  });
 });
 
 describe("ask ids stay unique for the life of a run directory", () => {

@@ -218,6 +218,21 @@ describe("decide with descendant background work from turn census", () => {
   });
 });
 
+describe("decide when the operator steered the turn", () => {
+  const CANCELLED: TurnEnd = { kind: "stopped", reason: "cancelled" };
+
+  it("delivers the steer after a loop-initiated cancel or a raced end_turn without halting", () => {
+    assert.deepEqual(decide(CANCELLED, world({ steered: true })), { do: "steer" });
+    assert.deepEqual(decide(END_TURN, world({ commitsMade: true, clean: true, steered: true })), { do: "steer" });
+  });
+
+  it("still respects a crash or a rate limit ahead of a steer", () => {
+    const wakeAt = new Date("2026-12-06T12:00:00Z");
+    assert.deepEqual(decide({ kind: "crashed" }, world({ steered: true })), { do: "crash" });
+    assert.deepEqual(decide(END_TURN, world({ steered: true, limit: { kind: "until", wakeAt } })), { do: "wait_until", wakeAt });
+  });
+});
+
 describe("decide after an error", () => {
   const failed = (message: string): TurnEnd => ({
     kind: "failed",

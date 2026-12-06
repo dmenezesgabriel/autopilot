@@ -31,6 +31,8 @@ export type World = {
   canProbe: boolean;
   /** The loop itself declined the agent's plan exit during this turn, to approve the plan with a follow-up command. */
   planDeclined: boolean;
+  /** The operator requested a mid-turn steer, so the loop cancelled the turn (or raced its end) to deliver it next. */
+  steered?: boolean;
   /** The turn started descendant processes under the agent tree that are still running (for harnesses without background-shell frames). */
   descendantWork?: boolean;
 };
@@ -42,6 +44,7 @@ export type Decision =
   | { do: "approve_plan" }
   | { do: "await_work" }
   | { do: "ask_reply"; why: ReplyReason }
+  | { do: "steer" }
   | { do: "continue" }
   | { do: "wait_until"; wakeAt: Date }
   | { do: "poll_limit" }
@@ -86,6 +89,7 @@ export function decide(end: TurnEnd, world: World): Decision {
     case "refusal":
       return { do: "halt", reason: "refusal" };
     case "cancelled":
+      if (world.steered) return { do: "steer" };
       // Declining the plan exit ends the turn as `cancelled`, before any work
       // (measured on claude-agent-acp 0.91.0). Only the loop's own decline is
       // an approval; any other cancellation still halts.
@@ -100,6 +104,7 @@ function decideAfterEndTurn(world: World): Decision {
   // the agent's last words: reading that as "no commit" would nudge a session
   // that cannot answer.
   if (world.limit) return decideForLimit(world.limit, world.canProbe);
+  if (world.steered) return { do: "steer" };
   if (world.working) return { do: "await_work" };
   // Checked before the stall count: an exit the agent has not heard about is
   // a race the loop lost, not a sign that the agent stopped without working.

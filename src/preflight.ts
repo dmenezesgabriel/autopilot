@@ -5,6 +5,7 @@ import type { Clock } from "./clock.ts";
 import { hintFor, isWrapper, type WrapperRule } from "./process-wrapper.ts";
 import type { LeftoverRule } from "./workflow.ts";
 import { messageOf } from "./error-message.ts";
+import type { PauseState } from "./run-dir.ts";
 
 export type HostReadings = {
   load1: number;
@@ -143,6 +144,8 @@ export type PreflightDeps = {
   readHost(): Promise<HostReadings>;
   readProcs(): Promise<ProcEntry[]>;
   stopRequested(): Promise<boolean>;
+  /** Operator pause state; while set, preflight waits quietly without alerting `preflight_stuck`. */
+  readPause?(): Promise<PauseState | null>;
   clock: Clock;
   emit(event: LoopEvent): Promise<void>;
   recheckMs: number;
@@ -174,12 +177,14 @@ async function readRow(deps: PreflightDeps): Promise<RowReading> {
  * recheck. A cause that holds past `stuckAfterMs` wakes the orchestrator, once: a wait is telemetry, and
  * a loop held for hours by something nobody ends would otherwise sit silent.
  */
-function waitingReporter(deps: PreflightDeps): (blocker: Blocker) => Promise<void> {
+const PAUSE_RECHECK_MS = 5_000;
+
+function waitingReporter(deps: PreflightDeps): (blocker: Blocker, options?: { alertStuck?: boolean; sleepMs?: number }) => Promise<void> {
   let reportedKind = "";
   let reportedAt = -Infinity;
   let heldSince = deps.clock.now();
   let alerted = false;
-  return async (blocker) => {
+  return async (blocker, options) => {
     const now = deps.clock.now();
     if (blocker.kind !== reportedKind) {
       heldSince = now;
@@ -190,11 +195,11 @@ function waitingReporter(deps: PreflightDeps): (blocker: Blocker) => Promise<voi
       reportedAt = now;
       await deps.emit({ type: "preflight_wait", reason: blocker.reason });
     }
-    if (!alerted && now - heldSince >= deps.stuckAfterMs) {
+    if ((options?.alertStuck ?? true) && !alerted && now - heldSince >= deps.stuckAfterMs) {
       alerted = true;
       await deps.emit({ type: "preflight_stuck", reason: blocker.reason, minutes: Math.round((now - heldSince) / 60_000) });
     }
-    await deps.clock.sleep(deps.recheckMs);
+    await deps.clock.sleep(options?.sleepMs ?? deps.recheckMs);
   };
 }
 
@@ -208,6 +213,12 @@ export async function waitUntilReady(deps: PreflightDeps): Promise<PreflightResu
   const wait = waitingReporter(deps);
   for (;;) {
     if (await deps.stopRequested()) return { kind: "stop" };
+    const paused = (await deps.readPause?.()) ?? null;
+    if (paused !== null) {
+      const reason = paused.reason === null ? "paused by operator" : `paused: ${paused.reason}`;
+      await wait({ kind: "paused", reason }, { alertStuck: false, sleepMs: Math.min(deps.recheckMs, PAUSE_RECHECK_MS) });
+      continue;
+    }
     const reading = await readRow(deps);
     if (reading.kind === "unreadable") {
       await wait(reading.blocker);

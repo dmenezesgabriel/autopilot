@@ -83,6 +83,8 @@ export interface IterationDeps {
   turnCensus: TurnCensus;
   /** Long-lived harness helper commands excluded from descendant background-work detection. */
   ignoreTurnProcess?: RegExp;
+  /** Polls for an operator-requested mid-turn redirect (`autopilot steer`); consumes it once read. */
+  pollSteer?(): Promise<{ text: string; why?: string } | null>;
 }
 
 /** A session that now runs on another choice of the same harness, context kept. */
@@ -138,7 +140,7 @@ export async function runIteration(
     const gone = await probeUp(deps);
     if (gone !== null) return gone;
     await deps.turnCensus.begin();
-    const end = await runTurn(deps, prompt);
+    const { end, steered } = await runTurn(deps, prompt);
     const head = await git.head();
     const limit = limitOf(deps, end);
     if (limit === null && end.kind === "stopped") await deps.recordTurnSuccess?.();
@@ -147,7 +149,13 @@ export async function runIteration(
     const descendants = startedDescendants(processes, deps.ignoreTurnProcess);
     const decision = decide(
       end,
-      await worldOf(deps, { limit, commitsMade: head !== headBefore, rounds, descendantWork: descendants.length > 0 }),
+      await worldOf(deps, {
+        limit,
+        commitsMade: head !== headBefore,
+        rounds,
+        descendantWork: descendants.length > 0,
+        steered: steered !== null,
+      }),
     );
     await deps.emit({
       type: "turn_ended",
@@ -161,7 +169,7 @@ export async function runIteration(
     // A turn that crashed has no session left to move: `decide` already chose to crash.
     const chained = limit === null || end.kind === "crashed" ? null : await consultChain(deps, limit);
     rounds = roundsAfter(rounds, decision);
-    const next = chained ?? (await act(deps, decision, head, descendants));
+    const next = chained ?? (await act(deps, decision, head, descendants, steered));
     if ("outcome" in next) return next.outcome;
     prompt = withText(next.prompt, await deps.newOrders());
   }
@@ -187,7 +195,7 @@ function roundsAfter(rounds: Rounds, decision: Decision): Rounds {
 /** What {@link decide} sees after a turn: the ledger's reading of the agent, the repository's state, and this iteration's counts. */
 async function worldOf(
   deps: IterationDeps,
-  turn: { limit: RateLimitVerdict | null; commitsMade: boolean; rounds: Rounds; descendantWork: boolean },
+  turn: { limit: RateLimitVerdict | null; commitsMade: boolean; rounds: Rounds; descendantWork: boolean; steered: boolean },
 ): Promise<World> {
   const { ledger } = deps;
   return {
@@ -201,6 +209,7 @@ async function worldOf(
     planDeclined: ledger.planDeclined,
     canProbe: deps.limitProbe !== null,
     descendantWork: turn.descendantWork,
+    steered: turn.steered,
   };
 }
 
@@ -267,11 +276,14 @@ function limitOf(deps: IterationDeps, end: TurnEnd): RateLimitVerdict | null {
   return deps.classifyError(end.error, new Date(deps.clock.now()));
 }
 
+type SteerRequest = { text: string; why?: string };
+
 async function act(
   deps: IterationDeps,
   decision: Decision,
   head: string,
   descendants: readonly TurnProcess[],
+  steered: SteerRequest | null,
 ): Promise<Next> {
   switch (decision.do) {
     case "finish":
@@ -297,6 +309,11 @@ async function act(
       return textPrompt(
         await deps.askReply(decision.why, deps.ledger.lastMessage()),
       );
+    case "steer": {
+      const text = steered?.text ?? "";
+      await deps.emit({ type: "turn_steered", text, why: steered?.why ?? null });
+      return textPrompt(text);
+    }
     case "continue":
       return { prompt: CONTINUE };
     case "wait_until":
@@ -503,10 +520,12 @@ function textPrompt(text: string): Next {
   return { prompt: [{ type: "text", text }] };
 }
 
+const STEER_POLL_MS = 2_000;
+
 async function runTurn(
   deps: IterationDeps,
   blocks: PromptBlock[],
-): Promise<TurnEnd> {
+): Promise<{ end: TurnEnd; steered: SteerRequest | null }> {
   deps.ledger.startTurn();
   // Written before the prompt, so a turn that never ends is still on the record, and the time between
   // `turn_ended` and the next `turn_started` is exactly the time the agent was not being asked anything.
@@ -517,11 +536,30 @@ async function runTurn(
   const abandoned = new Promise<TurnEnd>((resolve) => {
     abandon = () => resolve({ kind: "crashed" });
   });
-  const watchSilence = silenceWatcher(deps, abandon);
+  let steered: SteerRequest | null = null;
+  let pollingSteer = false;
+  const watchSilence = silenceWatcher(deps, abandon, () => steered !== null);
   const stopWatching = deps.clock.every(deps.timing.watchEveryMs, watchSilence);
+  const stopSteerWatch = deps.pollSteer === undefined
+    ? (): void => {}
+    : deps.clock.every(STEER_POLL_MS, () => {
+        if (pollingSteer || steered !== null) return;
+        pollingSteer = true;
+        void deps.pollSteer?.().then((found) => {
+          pollingSteer = false;
+          if (found !== null && steered === null) {
+            steered = found;
+            deps.agent.cancel();
+          }
+        }, () => {
+          pollingSteer = false;
+        });
+      });
   try {
-    return await Promise.race([promptEnd(deps, blocks), abandoned]);
+    const end = await Promise.race([promptEnd(deps, blocks), abandoned]);
+    return { end, steered };
   } finally {
+    stopSteerWatch();
     stopWatching();
   }
 }
@@ -560,12 +598,12 @@ async function promptEnd(
  * ignored a cancel a minute for 2.5 of them while its process stayed alive, so
  * no channel ever closed to end the turn.
  */
-function silenceWatcher(deps: IterationDeps, abandon: () => void): () => void {
+function silenceWatcher(deps: IterationDeps, abandon: () => void, isSteered: () => boolean): () => void {
   const { ledger, clock, timing } = deps;
   let reportedFor = -1;
   let cancelled = false;
   return () => {
-    if (cancelled) return abandon();
+    if (cancelled || isSteered()) return abandon();
     if (ledger.isAwaitingAnswer()) return;
     const silentMs = clock.now() - ledger.lastFrameAtMs;
     if (silentMs >= timing.cancelAfterSilenceMs) {

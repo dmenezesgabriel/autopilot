@@ -276,6 +276,7 @@ async function iterationDepsOf(
     },
     turnCensus: new MarkedTurnCensus(new ProcfsSessionProcesses(), mark, spawned.pid),
     ignoreTurnProcess: choice.profile.ignoreTurnProcess,
+    pollSteer: () => context.runDir.takeSteer(),
   };
 }
 
@@ -323,6 +324,7 @@ export async function runSession(
     await session.spawned.stop();
     await session.askServer?.stop();
     await reapSession(session.mark, { processes: new ProcfsSessionProcesses(), clock: systemClock, timing: REAP_TIMING, emit: context.emit });
+    await context.runDir.clearSteer().catch(() => {});
     await compressOldTranscripts(context.runDir.path).catch(() => {});
   }
 }

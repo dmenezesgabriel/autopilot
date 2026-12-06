@@ -342,7 +342,7 @@ describe("operator commands while the workflow does not read", () => {
 
 describe("the operator commands", () => {
   it("routes each operator command, and nothing else, to runCtl", () => {
-    for (const name of ["status", "answer", "reply", "use", "stop", "order", "orders", "report", "service"]) assert.ok(isCtlCommand(name), name);
+    for (const name of ["status", "answer", "reply", "use", "stop", "pause", "resume", "steer", "tail", "order", "orders", "report", "service"]) assert.ok(isCtlCommand(name), name);
     for (const name of ["run", "watch", "toString", "constructor", ""]) assert.equal(isCtlCommand(name), false, name);
   });
 
@@ -354,5 +354,74 @@ describe("the operator commands", () => {
     } finally {
       await rm(repo, { recursive: true, force: true });
     }
+  });
+});
+
+describe("pause, resume, steer, and tail commands", () => {
+  let repo = "";
+  let run = "";
+  const journal = (...events: Record<string, unknown>[]): Promise<void> =>
+    writeFile(join(run, "events.jsonl"), events.map((event, at) => JSON.stringify({ at: `2026-12-06T10:0${at}:00Z`, ...event })).join("\n") + "\n");
+  const liveLoop = (): Promise<void> => writeFile(join(run, "loop.pid"), String(process.pid));
+
+  beforeEach(async () => {
+    repo = await mkdtemp(join(tmpdir(), "ctl-intervene-"));
+    run = join(repo, ".autopilot-run");
+    await mkdir(run, { recursive: true });
+  });
+  afterEach(async () => {
+    await rm(repo, { recursive: true, force: true });
+  });
+
+  it("pauses, reflects pause in status, and resumes cleanly", async () => {
+    await journal({ type: "loop_started" });
+    await liveLoop();
+
+    const paused = await runCtl(["pause", "--why", "re-plug tablet", "--repo", repo]);
+    assert.match(paused, /paused: re-plug tablet/);
+    const st = await runCtl(["status", "--repo", repo]);
+    assert.match(st, /paused: re-plug tablet/);
+
+    const resumed = await runCtl(["resume", "--repo", repo]);
+    assert.match(resumed, /resumed/);
+    assert.doesNotMatch(await runCtl(["status", "--repo", repo]), /paused:/);
+  });
+
+  it("steers an active turn and refuses steer when idle or waiting on a reply", async () => {
+    await journal({ type: "loop_started" });
+    await liveLoop();
+    await assert.rejects(() => runCtl(["steer", "do X", "--repo", repo]), /no iteration is running.*autopilot order/);
+
+    await journal(
+      { type: "loop_started" },
+      { type: "iteration_started", row: "R-1", head: "aaa" },
+      { type: "needs_reply", id: "r5", why: "no_commit", lastMessage: "done?" },
+    );
+    await assert.rejects(() => runCtl(["steer", "do X", "--repo", repo]), /autopilot reply r5/);
+
+    await journal(
+      { type: "loop_started" },
+      { type: "iteration_started", row: "R-1", head: "aaa" },
+      { type: "turn_started" },
+    );
+    const said = await runCtl(["steer", "--why", "wrong test", "Run unit tests instead", "--repo", repo]);
+    assert.match(said, /steer queued for iteration #1/);
+    const written = JSON.parse(await readFile(join(run, "steer.json"), "utf8"));
+    assert.equal(written.text, "Run unit tests instead");
+    assert.equal(written.why, "wrong test");
+  });
+
+  it("renders the newest transcript with `tail`", async () => {
+    const empty = await runCtl(["tail", "--repo", repo]);
+    assert.match(empty, /no transcript yet/);
+
+    const frame = (at: number, msg: unknown) => JSON.stringify({ at, dir: "in", line: JSON.stringify(msg) });
+    await writeFile(join(run, "acp-2026-12-06T10-00-00.000Z.jsonl"), [
+      frame(1000, { id: 1, method: "session/prompt", params: { prompt: [{ type: "text", text: "Fix bug" }] } }),
+      frame(1100, { method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { text: "Fixed it." } } } }),
+    ].join("\n"));
+
+    const shown = await runCtl(["tail", "--turns", "1", "--repo", repo]);
+    assert.match(shown, /Fixed it\./);
   });
 });

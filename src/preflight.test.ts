@@ -425,4 +425,22 @@ describe("waitUntilReady", () => {
     assert.equal(host.events.length, 1);
     assertContains(String(host.events[0]?.["reason"]), "0.40 GiB free on disk");
   });
+
+  it("holds while paused without emitting preflight_stuck, and resumes cleanly once PAUSE is cleared", async () => {
+    const host = new FakeHost();
+    let paused = true;
+    const clock = new FakeClock((now) => {
+      if (now >= 2 * 60 * 60_000) paused = false;
+    });
+    const deps = {
+      ...host.deps(clock),
+      readPause: async () => (paused ? { reason: "re-plug tablet", at: "2026-12-06T00:00:00Z" } : null),
+    };
+
+    const result = await waitUntilReady(deps);
+
+    assert.equal(result.kind, "ready");
+    assert.equal(host.events.filter((e) => e.type === "preflight_stuck").length, 0);
+    assertContains(String(host.events[0]?.["reason"]), "paused: re-plug tablet");
+  });
 });

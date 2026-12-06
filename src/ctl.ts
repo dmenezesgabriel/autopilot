@@ -17,6 +17,7 @@ import { describeNextSession } from "./next-session.ts";
 import { checkAnswer, checkStop, type AnswerRequest, type LoopLiveness } from "./operator-checks.ts";
 import { RunDir, isProcessAlive } from "./run-dir.ts";
 import { listOrders, orderCommand } from "./order-commands.ts";
+import { DEFAULT_TAIL_OPTIONS, formatTranscriptTail, latestTranscriptIn, readTranscriptTail } from "./transcript-tail.ts";
 
 const USAGE = `usage:
   status                       what runs, what waits, what finished, what was decided
@@ -27,6 +28,10 @@ const USAGE = `usage:
                                       never interrupted
   use --reset                          remove the override: the workflow's settings apply again
   stop                         finish after the current iteration, then exit
+  pause [--why <reason>]       hold before the next iteration and freeze ask timeouts until resumed
+  resume                       clear a pause so the loop continues
+  steer [--why <reason>] <text>  cancel the running turn, keep the session alive, and send <text> next
+  tail [--turns n] [--tools n] [--chars n] [--json]  readable recent turns and tool calls from the newest transcript
   order [--for <row>] [--after <row>] <text>   an order given to matching sessions until a commit's \`Order-Done: <n>\` closes it
   order close <n> [--why <evidence>]   close it yourself
   orders                       the open orders, then the closed ones with who closed them and on what evidence
@@ -45,8 +50,12 @@ async function livenessOf(runDir: RunDir): Promise<LoopLiveness> {
 async function status(context: RunContext, repoRoot: string): Promise<string> {
   const { pid, alive } = await livenessOf(context.runDir);
   const summary = summarizeJournal(await context.runDir.readEvents());
+  const paused = await context.runDir.readPause();
+  const pauseLine = paused === null
+    ? []
+    : [`paused: ${paused.reason ?? "by operator"}${paused.at ? ` (since ${paused.at})` : ""}`];
   const hint = `orchestrating this loop? \`autopilot guide --repo ${repoRoot}\` says how`;
-  return `${describeSummary(summary, pid, alive, await nextSessionLines(context))}\n${hint}`;
+  return [describeSummary(summary, pid, alive, await nextSessionLines(context)), ...pauseLine, hint].join("\n");
 }
 
 /** Writes the answer or reply the loop waits on, after checking the journal and the lock say one does. */
@@ -66,6 +75,65 @@ async function stop(runDir: RunDir): Promise<string> {
   const open = summarizeJournal(await runDir.readEvents()).open;
   const now = open === null ? "between iterations" : `after iteration #${open.n}`;
   return `stop requested: the loop (pid ${loop.pid}) exits ${now}`;
+}
+
+async function pause({ context, argv }: CtlInvocation): Promise<string> {
+  const { values, why } = splitWhy(argv.slice(1));
+  const reason = why ?? (values.length > 0 ? values.join(" ") : undefined);
+  const state = await context.runDir.requestPause(reason);
+  return state.reason === null ? "paused (run `autopilot resume` to continue)" : `paused: ${state.reason}`;
+}
+
+async function resume({ context }: CtlInvocation): Promise<string> {
+  const had = (await context.runDir.readPause()) !== null;
+  await context.runDir.clearPause();
+  return had ? "resumed" : "not paused";
+}
+
+async function steer({ context, argv }: CtlInvocation): Promise<string> {
+  const { values, why } = splitWhy(argv.slice(1));
+  const text = values.join(" ").trim();
+  if (text === "") throw unknownCommand(argv);
+  const loop = await livenessOf(context.runDir);
+  if (!loop.alive) throw new Error("no loop runs here, so nothing would receive a steer; start the loop or use `autopilot order`");
+  const open = summarizeJournal(await context.runDir.readEvents()).open;
+  if (open === null) throw new Error("no iteration is running right now; use `autopilot order` to queue work for the next session");
+  const pendingReply = open.pending.find((ask) => ask.kind === "reply");
+  if (pendingReply !== undefined) {
+    throw new Error(`the worker already stopped and waits on ${pendingReply.id}: use \`autopilot reply ${pendingReply.id}\` instead`);
+  }
+  await context.runDir.writeSteer(text, why);
+  return `steer queued for iteration #${open.n} (pid ${loop.pid})`;
+}
+
+async function tail({ context, argv }: CtlInvocation): Promise<string> {
+  const flags = argv.slice(1);
+  const file = await latestTranscriptIn(context.runDir.path);
+  if (file === null) return `no transcript yet in ${context.runDir.path}`;
+  const parsed = await readTranscriptTail(join(context.runDir.path, file), file);
+  const maxTurns = positiveIntFlag(flags, "--turns", DEFAULT_TAIL_OPTIONS.maxTurns);
+  const maxTools = nonNegativeIntFlag(flags, "--tools", DEFAULT_TAIL_OPTIONS.maxTools);
+  const maxChars = positiveIntFlag(flags, "--chars", DEFAULT_TAIL_OPTIONS.maxChars);
+  if (flags.includes("--json")) {
+    return JSON.stringify({ ...parsed, turns: parsed.turns.slice(-maxTurns) }, null, 2);
+  }
+  return formatTranscriptTail(parsed, { maxTurns, maxTools, maxChars });
+}
+
+function positiveIntFlag(flags: string[], name: string, fallback: number): number {
+  const raw = requiredValue(flags, name, "a positive integer");
+  if (raw === null) return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1) throw new Error(`${name}: expected a positive integer, got ${JSON.stringify(raw)}`);
+  return n;
+}
+
+function nonNegativeIntFlag(flags: string[], name: string, fallback: number): number {
+  const raw = requiredValue(flags, name, "a non-negative integer");
+  if (raw === null) return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 0) throw new Error(`${name}: expected a non-negative integer, got ${JSON.stringify(raw)}`);
+  return n;
 }
 
 /**
@@ -242,6 +310,10 @@ const CTL_COMMANDS: Record<string, (invocation: CtlInvocation) => Promise<string
   reply: answerOf("reply"),
   use,
   stop: ({ context }) => stop(context.runDir),
+  pause,
+  resume,
+  steer,
+  tail,
   order: ({ context, argv }) => orderCommand(context.runDir.path, argv.slice(1)),
   orders: ({ context }) => listOrders(context.runDir.path),
   report: ({ context, repoRoot, argv }) => report(context.runDir, repoRoot, argv.includes("--json")),

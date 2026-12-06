@@ -56,6 +56,7 @@ export class Mailbox {
     private readonly clock: Clock,
     private readonly timing: MailboxTiming = DEFAULT_TIMING,
     private nextId: number = 1,
+    private readonly isPaused: () => Promise<boolean> = async () => false,
   ) {}
 
   /** One answer per question: the orchestrator's, or the Recommended (else first) option when it stays silent. */
@@ -99,7 +100,8 @@ export class Mailbox {
   }
 
   private async awaitAnswer(id: string): Promise<AnswerFile | null> {
-    const startedAt = this.clock.now();
+    let lastTickAt = this.clock.now();
+    let waited = 0;
     let overdueReported = false;
     for (;;) {
       const answer = await this.files.readAnswer(id);
@@ -107,7 +109,10 @@ export class Mailbox {
         await this.files.clearAnswer(id);
         return answer;
       }
-      const waited = this.clock.now() - startedAt;
+      const now = this.clock.now();
+      const paused = await this.isPaused();
+      if (!paused) waited += Math.max(0, now - lastTickAt);
+      lastTickAt = now;
       if (waited >= this.timing.defaultAfterMs) return null;
       if (!overdueReported && waited >= this.timing.overdueAfterMs) {
         overdueReported = true;
