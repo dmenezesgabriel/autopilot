@@ -81,10 +81,12 @@ function steps(repo: string): string[] {
     `     autopilot answer <id> --repo ${repo} --why "<evidence>" "<label>"   one label per question`,
     `     autopilot reply <id> --repo ${repo} --why "<reason>" "<text>"`,
     `     autopilot order --repo ${repo} [--for <row>] [--after <row>] "<text>"   work given to matching sessions until a commit's \`Order-Done: <n>\` closes it;`,
-    "       use it, not a rule with a condition, for anything that is done once; `autopilot orders` lists them",
-    `     autopilot tail --repo ${repo}      readable recent turns and tool calls from the newest transcript (instead of raw acp-*.jsonl)`,
-    `     autopilot pause --repo ${repo} --why "<reason>"   hold before the next iteration and freeze ask timeouts; \`autopilot resume\` clears it`,
-    `     autopilot steer --repo ${repo} --why "<reason>" "<text>"   cancel the running turn, keep the session alive, and send "<text>" next`,
+    "       use it for follow-ups and queued fixes (never interrupts an active turn); `autopilot orders` lists them",
+    `     autopilot tail --repo ${repo} [--turns n] [--tools n]   readable recent turns and tool calls from the newest transcript (use once on demand; never poll it)`,
+    `     autopilot pause --repo ${repo} --why "<reason>"   hold before the next iteration and freeze ask timeouts while waiting on a user, device, or safe tree edit;`,
+    `       \`autopilot resume --repo ${repo}\` clears it (prefer pause over telling the worker to "hold" in a reply)`,
+    `     autopilot steer --repo ${repo} --why "<reason>" "<text>"   urgent mid-turn redirect: cancels the running turn, keeps the session alive, and sends "<text>" next;`,
+    "       use only to stop wrong work right now (otherwise use `order`, or `reply` when the worker already stopped)",
     `     autopilot stop --repo ${repo}      the loop exits after the current iteration; never kill it`,
     `     autopilot use <harness> [--model <id>] [--effort <value>]   the next session's agent; \`use --reset\` undoes`,
     `     autopilot report --repo ${repo}    what the run cost and shipped`,
@@ -103,7 +105,7 @@ function events(wake: readonly EventName[]): string[] {
 
 function rules(facts: GuideFacts): string[] {
   return [
-    `Never poll: no re-reading events.jsonl, the acp logs or git refs, no sleep loops; wait with \`autopilot wait\`. ${POLLING_COST}`,
+    `Never poll: no re-reading events.jsonl, calling \`autopilot tail\` in a loop, or sleep loops; wait with \`autopilot wait\`. ${POLLING_COST}`,
     "Never write into the repository tree. The worker commits there and treats a stray file as earlier work.",
     `Keep your notes in ${facts.runDir}/orchestrator-notes.md: that directory is the loop's own and not part of the tree.`,
     "Never kill a process you did not start, and never edit a file in the run directory by hand: the journal is the only state.",
