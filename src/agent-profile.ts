@@ -49,6 +49,8 @@ export interface AgentProfile {
    * instead.
    */
   readonly probesShellLiveness: boolean;
+  /** Long-lived helper processes the harness itself spawns under its tree that never count as pending user work. */
+  readonly ignoreTurnProcess?: RegExp;
   /** One dialect per session: it may join facts that arrive in several frames. */
   createDialect(): AgentDialect;
   /** A prompt error that is a usage limit, or null when it is some other failure. */

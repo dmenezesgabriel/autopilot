@@ -19,6 +19,16 @@ export interface TurnCensus {
   end(): Promise<TurnProcess[]>;
 }
 
+/** Processes the turn itself started under the agent's own tree, excluding any long-lived harness helper. */
+export function startedDescendants(
+  processes: readonly TurnProcess[],
+  ignore?: RegExp | null,
+): TurnProcess[] {
+  return processes.filter(
+    (entry) => entry.startedThisTurn && entry.descendant && !(ignore?.test(entry.command) ?? false),
+  );
+}
+
 /**
  * Records what a turn left running, to measure whether the loop can tell a job the agent walked away from
  * (40% of the orchestrator's hand-written replies, 2026-11-14 to 2026-12-03, told an agent that ended its

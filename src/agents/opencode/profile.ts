@@ -37,6 +37,7 @@ export const OPENCODE_PROFILE: AgentProfile = {
   },
   usesClaudeAccounts: false,
   probesShellLiveness: false,
+  ignoreTurnProcess: /\bopencode-pty\b.*\bdaemon\b/,
   createDialect: () => new OpencodeDialect(),
   classifyError: classifyOpencodeError,
 };

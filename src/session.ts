@@ -275,6 +275,7 @@ async function iterationDepsOf(
       await walk?.recordSuccess();
     },
     turnCensus: new MarkedTurnCensus(new ProcfsSessionProcesses(), mark, spawned.pid),
+    ignoreTurnProcess: choice.profile.ignoreTurnProcess,
   };
 }
 

@@ -706,4 +706,84 @@ describe("runIteration turn census", () => {
     assert.deepEqual(events.find((entry) => entry.type === "turn_processes"), { type: "turn_processes", processes: [job] });
     assert.equal(types[types.indexOf("turn_processes") - 1], "turn_ended");
   });
+
+  it("awaits a started descendant job instead of asking for a reply, then prompts the agent once it exits", async () => {
+    const job = { pid: 55, ppid: 10, command: "bash scripts/gate.sh", startedThisTurn: true, descendant: true };
+    let polls = 0;
+    const { deps, events, askReply, agent, census } = build((parts) => [
+      () => {
+        parts.ledger.mode = "bypass";
+        parts.git.clean = false;
+        parts.census.running = [job];
+        return "end_turn";
+      },
+      () => {
+        parts.git.clean = true;
+        parts.census.running = [];
+        return commitsInBypass(parts)();
+      },
+    ]);
+    const origEnd = census.end.bind(census);
+    census.end = async () => {
+      polls += 1;
+      // 1st call: turn end sees job running; 2nd call: still running; 3rd call: job exited
+      if (polls >= 3) census.running = [];
+      return origEnd();
+    };
+
+    const outcome = await runIteration(deps);
+
+    assert.equal(outcome.kind, "done");
+    assert.equal(askReply.calls.length, 0);
+    assert.deepEqual(events.find((e) => e.type === "awaiting_work"), {
+      type: "awaiting_work",
+      running: ["bash scripts/gate.sh"],
+      exitUnreported: false,
+    });
+    assert.match(agent.promptTexts()[1] ?? "", /background work.*finished/i);
+  });
+
+  it("does not await a reparented daemon or an ignored harness helper daemon", async () => {
+    const daemon = { pid: 66, ppid: 1, command: "adb fork-server", startedThisTurn: true, descendant: false };
+    const helper = { pid: 67, ppid: 10, command: "/cache/opencode-pty daemon", startedThisTurn: true, descendant: true };
+    const { deps, events, askReply } = build((parts) => [
+      () => {
+        parts.ledger.mode = "bypass";
+        parts.git.clean = false;
+        parts.census.running = [daemon, helper];
+        return "end_turn";
+      },
+      () => {
+        parts.git.clean = true;
+        return commitsInBypass(parts)();
+      },
+    ]);
+    deps.ignoreTurnProcess = /\bopencode-pty\b.*\bdaemon\b/;
+
+    const outcome = await runIteration(deps);
+
+    assert.equal(outcome.kind, "done");
+    assert.equal(askReply.calls.length, 1);
+    assert.equal(events.some((e) => e.type === "awaiting_work"), false);
+  });
+
+  it("halts when a descendant background job outlives the background ceiling", async () => {
+    const job = { pid: 77, ppid: 10, command: "bash scripts/hung.sh", startedThisTurn: true, descendant: true };
+    const { deps, events } = build((parts) => [
+      () => {
+        parts.ledger.mode = "bypass";
+        parts.git.clean = false;
+        parts.census.running = [job];
+        return "end_turn";
+      },
+    ]);
+
+    const outcome = await runIteration(deps);
+
+    assert.deepEqual(outcome, { kind: "halted", reason: "background work outlived its ceiling" });
+    assert.deepEqual(events.find((e) => e.type === "possibly_hung"), {
+      type: "possibly_hung",
+      running: ["bash scripts/hung.sh"],
+    });
+  });
 });

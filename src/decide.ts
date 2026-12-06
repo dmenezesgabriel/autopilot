@@ -31,6 +31,8 @@ export type World = {
   canProbe: boolean;
   /** The loop itself declined the agent's plan exit during this turn, to approve the plan with a follow-up command. */
   planDeclined: boolean;
+  /** The turn started descendant processes under the agent tree that are still running (for harnesses without background-shell frames). */
+  descendantWork?: boolean;
 };
 
 export type ReplyReason = "plan_not_exited" | "no_commit" | "dirty_tree";
@@ -106,6 +108,9 @@ function decideAfterEndTurn(world: World): Decision {
   // cancelling it, is told apart from one that stopped without working by the
   // decline the loop made itself.
   if (world.planDeclined) return { do: "approve_plan" };
+  if (world.descendantWork && world.mode !== PLAN_MODE && (!world.commitsMade || !world.clean)) {
+    return { do: "await_work" };
+  }
   if (world.replyRounds >= MAX_REPLY_ROUNDS)
     return decideWhenRepliesSpent(world);
   if (world.mode === PLAN_MODE)

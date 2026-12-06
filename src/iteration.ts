@@ -17,7 +17,7 @@ import type { LimitProbe } from "./limit-probe.ts";
 
 import type { AgentError, RateLimitVerdict } from "./rate-limit.ts";
 import type { IterationTiming } from "./iteration-timing.ts";
-import type { TurnCensus } from "./turn-census.ts";
+import { startedDescendants, type TurnCensus, type TurnProcess } from "./turn-census.ts";
 
 /** The live agent session an iteration drives; `AcpAgent` satisfies it after `newSession`. */
 export interface AgentSession {
@@ -81,6 +81,8 @@ export interface IterationDeps {
   recordTurnSuccess?(): Promise<void>;
   /** Reads, around each turn, which of the session's processes the turn left running, for the journal. */
   turnCensus: TurnCensus;
+  /** Long-lived harness helper commands excluded from descendant background-work detection. */
+  ignoreTurnProcess?: RegExp;
 }
 
 /** A session that now runs on another choice of the same harness, context kept. */
@@ -141,20 +143,25 @@ export async function runIteration(
     const limit = limitOf(deps, end);
     if (limit === null && end.kind === "stopped") await deps.recordTurnSuccess?.();
     if (limit === null) adoptPlanSaid(deps, end);
-    const decision = decide(end, await worldOf(deps, { limit, commitsMade: head !== headBefore, rounds }));
+    const processes = await deps.turnCensus.end();
+    const descendants = startedDescendants(processes, deps.ignoreTurnProcess);
+    const decision = decide(
+      end,
+      await worldOf(deps, { limit, commitsMade: head !== headBefore, rounds, descendantWork: descendants.length > 0 }),
+    );
     await deps.emit({
       type: "turn_ended",
       end: describeEnd(end),
       decision: decision.do,
     });
-    // After `turn_ended`, so the turn's own pair stays adjacent and the /proc reads are not counted as turn time.
-    await deps.emit({ type: "turn_processes", processes: await deps.turnCensus.end() });
+    // Emitted right after `turn_ended` so the turn's own pair stays adjacent in the journal.
+    await deps.emit({ type: "turn_processes", processes });
     // A limit verdict decides every path it takes (wait, poll or halt), so the
     // fallback consult goes here, once, ahead of whichever the decision is.
     // A turn that crashed has no session left to move: `decide` already chose to crash.
     const chained = limit === null || end.kind === "crashed" ? null : await consultChain(deps, limit);
     rounds = roundsAfter(rounds, decision);
-    const next = chained ?? (await act(deps, decision, head));
+    const next = chained ?? (await act(deps, decision, head, descendants));
     if ("outcome" in next) return next.outcome;
     prompt = withText(next.prompt, await deps.newOrders());
   }
@@ -180,7 +187,7 @@ function roundsAfter(rounds: Rounds, decision: Decision): Rounds {
 /** What {@link decide} sees after a turn: the ledger's reading of the agent, the repository's state, and this iteration's counts. */
 async function worldOf(
   deps: IterationDeps,
-  turn: { limit: RateLimitVerdict | null; commitsMade: boolean; rounds: Rounds },
+  turn: { limit: RateLimitVerdict | null; commitsMade: boolean; rounds: Rounds; descendantWork: boolean },
 ): Promise<World> {
   const { ledger } = deps;
   return {
@@ -193,6 +200,7 @@ async function worldOf(
     limit: turn.limit,
     planDeclined: ledger.planDeclined,
     canProbe: deps.limitProbe !== null,
+    descendantWork: turn.descendantWork,
   };
 }
 
@@ -263,6 +271,7 @@ async function act(
   deps: IterationDeps,
   decision: Decision,
   head: string,
+  descendants: readonly TurnProcess[],
 ): Promise<Next> {
   switch (decision.do) {
     case "finish":
@@ -281,7 +290,9 @@ async function act(
     case "crash":
       return { outcome: { kind: "crashed" } };
     case "await_work":
-      return awaitWork(deps);
+      return deps.ledger.isWorking() || deps.ledger.hasUnreportedExit()
+        ? awaitWork(deps)
+        : awaitDescendantWork(deps, descendants);
     case "ask_reply":
       return textPrompt(
         await deps.askReply(decision.why, deps.ledger.lastMessage()),
@@ -399,6 +410,44 @@ async function awaitWork(deps: IterationDeps): Promise<Next> {
     };
   }
   return reportFinished(ledger.drainFinishedShells());
+}
+
+/**
+ * Waits for descendant processes started during the turn to exit, for harnesses that do not report
+ * background shells over ACP. Bounded by the same background ceiling as ledger-tracked shells.
+ */
+async function awaitDescendantWork(
+  deps: IterationDeps,
+  descendants: readonly TurnProcess[],
+): Promise<Next> {
+  const watched = new Set(descendants.map((entry) => entry.pid));
+  await deps.emit({
+    type: "awaiting_work",
+    running: descendants.map((entry) => entry.command),
+    exitUnreported: false,
+  });
+  const deadline = deps.clock.now() + deps.timing.backgroundCeilingMs;
+  let stillRunning: readonly TurnProcess[] = descendants;
+  for (;;) {
+    const remaining = deadline - deps.clock.now();
+    if (remaining <= 0) {
+      await deps.emit({
+        type: "possibly_hung",
+        running: stillRunning.map((entry) => entry.command),
+      });
+      return {
+        outcome: {
+          kind: "halted",
+          reason: "background work outlived its ceiling",
+        },
+      };
+    }
+    await deps.clock.sleep(Math.min(deps.timing.backgroundLivenessProbeMs, remaining));
+    stillRunning = (await deps.turnCensus.end()).filter((entry) => watched.has(entry.pid));
+    if (stillRunning.length === 0) {
+      return textPrompt("The background work you started has finished. Read its output and continue from there.");
+    }
+  }
 }
 
 /** Tells the agent how each background command it is waiting on ended; with none to tell, it simply continues. */

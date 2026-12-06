@@ -204,6 +204,20 @@ describe("decide after a declined plan exit", () => {
   });
 });
 
+describe("decide with descendant background work from turn census", () => {
+  it("awaits work when execute mode stops unfinished with a started descendant process, even when replies are spent", () => {
+    assert.deepEqual(decide(END_TURN, world({ commitsMade: false, clean: false, descendantWork: true })), { do: "await_work" });
+    assert.deepEqual(decide(END_TURN, world({ commitsMade: true, clean: false, descendantWork: true })), { do: "await_work" });
+    assert.deepEqual(decide(END_TURN, world({ commitsMade: false, replyRounds: MAX_REPLY_ROUNDS, descendantWork: true })), { do: "await_work" });
+  });
+
+  it("never lets descendant work block plan approval, plan-mode replies, or a clean commit finish", () => {
+    assert.deepEqual(decide(END_TURN, world({ mode: "plan", planDeclined: true, descendantWork: true })), { do: "approve_plan" });
+    assert.deepEqual(decide(END_TURN, world({ mode: "plan", planDeclined: false, descendantWork: true })), { do: "ask_reply", why: "plan_not_exited" });
+    assert.deepEqual(decide(END_TURN, world({ commitsMade: true, clean: true, descendantWork: true })), { do: "finish" });
+  });
+});
+
 describe("decide after an error", () => {
   const failed = (message: string): TurnEnd => ({
     kind: "failed",
