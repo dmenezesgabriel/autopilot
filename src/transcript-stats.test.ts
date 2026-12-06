@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { gzipSync } from "node:zlib";
 import { readTranscript, readTranscripts } from "./transcript-stats.ts";
 
 const frame = (at: number, message: unknown): string =>
@@ -71,5 +72,38 @@ describe("readTranscripts", () => {
     const bySession = await readTranscripts(dir);
 
     assert.deepEqual([...bySession.keys()], ["x"]);
+  });
+
+  it("reads gzipped transcripts transparently alongside raw ones", async () => {
+    const gzContent = [
+      frame(100, { id: 1, method: "session/new" }),
+      frame(150, { id: 1, result: { sessionId: "old-gz" } }),
+      frame(200, usage({ cost: { amount: 0.75, currency: "USD" } })),
+    ].join("\n");
+    await writeFile(join(dir, "acp-2026-01-01.jsonl.gz"), gzipSync(gzContent));
+    await writeFile(join(dir, "acp-2026-01-02.jsonl"), [
+      frame(300, { id: 1, method: "session/new" }),
+      frame(350, { id: 1, result: { sessionId: "new-raw" } }),
+    ].join("\n"));
+
+    const bySession = await readTranscripts(dir);
+
+    assert.deepEqual([...bySession.keys()].sort(), ["new-raw", "old-gz"]);
+    assert.equal(bySession.get("old-gz")?.costUsd, 0.75);
+    assert.equal(bySession.get("old-gz")?.agent, "claude");
+  });
+
+  it("reads one transcript when both raw and gzipped siblings exist for the same stamp", async () => {
+    const content = [
+      frame(10, { id: 1, method: "session/new" }),
+      frame(20, { id: 1, result: { sessionId: "dup" } }),
+    ].join("\n");
+    await writeFile(join(dir, "acp-same.jsonl"), content);
+    await writeFile(join(dir, "acp-same.jsonl.gz"), gzipSync(content));
+
+    const bySession = await readTranscripts(dir);
+
+    assert.deepEqual([...bySession.keys()], ["dup"]);
+    assert.equal(bySession.get("dup")?.file, "acp-same.jsonl");
   });
 });

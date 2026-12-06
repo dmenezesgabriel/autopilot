@@ -56,6 +56,16 @@ describe("hostBusyReason", () => {
     assert.equal(hostBusyReason({ ...CALM, memoryStallAvg60: 0 }, 0), null);
     assertContains(hostBusyReason({ ...CALM, memoryStallAvg60: 0.01 }, 0), "memory 0.01%");
   });
+
+  it("blocks when free disk space is below minFreeGb, and passes when above or disabled", () => {
+    const GIB = 1024 ** 3;
+    assert.equal(hostBusyReason({ ...CALM, freeBytes: 2.5 * GIB }, LIMIT, 1), null);
+    assert.equal(hostBusyReason({ ...CALM, freeBytes: 0.5 * GIB }, LIMIT, 0), null);
+    assert.equal(hostBusyReason({ ...CALM, freeBytes: null }, LIMIT, 1), null);
+    const reason = hostBusyReason({ ...CALM, freeBytes: 0.42 * GIB }, LIMIT, 1);
+    assertContains(reason, "0.42 GiB free on disk");
+    assertContains(reason, "limit 1 GiB");
+  });
 });
 
 describe("host readings", () => {
@@ -71,6 +81,7 @@ describe("host readings", () => {
     const readings = await readHostReadings();
 
     assert.ok(Number.isFinite(readings.load1) && readings.cores >= 1 && readings.memoryStallAvg60 >= 0);
+    assert.ok(readings.freeBytes === null || (typeof readings.freeBytes === "number" && readings.freeBytes >= 0));
     assert.ok(Array.isArray(await readProcEntries()));
   });
 });
@@ -182,6 +193,7 @@ class FakeHost {
   leftover: LeftoverPolicy = EMULATOR_POLICY;
   checkHost = true;
   memoryStallPct = 5;
+  minFreeGb = 1;
   stop = false;
   readonly events: LoopEvent[] = [];
 
@@ -196,6 +208,7 @@ class FakeHost {
       },
       checkHost: this.checkHost,
       memoryStallPct: this.memoryStallPct,
+      minFreeGb: this.minFreeGb,
       readHost: async () => this.readings,
       readProcs: async () => this.procs,
       stopRequested: async () => this.stop,
@@ -395,5 +408,21 @@ describe("waitUntilReady", () => {
     const result = await waitUntilReady(host.deps(new FakeClock()));
 
     assert.notEqual(result.kind, "backlog_exhausted");
+  });
+
+  it("waits when free disk space drops below minFreeGb, reporting once while it fluctuates, and goes once space returns", async () => {
+    const GIB = 1024 ** 3;
+    const host = new FakeHost();
+    host.readings = { ...CALM, freeBytes: 0.4 * GIB };
+    const clock = new FakeClock((now) => {
+      if (now >= 60_000 && now < 180_000) host.readings = { ...CALM, freeBytes: 0.35 * GIB };
+      if (now >= 180_000) host.readings = { ...CALM, freeBytes: 2 * GIB };
+    });
+
+    const result = await waitUntilReady(host.deps(clock));
+
+    assert.equal(result.kind, "ready");
+    assert.equal(host.events.length, 1);
+    assertContains(String(host.events[0]?.["reason"]), "0.40 GiB free on disk");
   });
 });

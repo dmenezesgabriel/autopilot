@@ -25,6 +25,7 @@ import {
 } from "./preflight.ts";
 import { ProgressTracker } from "./progress.ts";
 import { RunDir, isProcessAlive } from "./run-dir.ts";
+import { acquireCheckoutLock } from "./checkout-lock.ts";
 import { journalSignals } from "./signal-journal.ts";
 import { summarizeJournal } from "./journal-summary.ts";
 import { sessionChoice, runSession } from "./session.ts";
@@ -35,6 +36,7 @@ import { WorkflowMailboxFiles } from "./workflow-hook.ts";
 import { closeDoneOrders } from "./loop-orders.ts";
 import type { LoopEvent } from "./event-registry.ts";
 import { ProcfsSessionProcesses, reapSession, runDirMarks, STARTUP_REAP_TIMING } from "./session-reaper.ts";
+import { compressOldTranscripts } from "./transcript-retention.ts";
 
 const MINUTE = 60_000;
 
@@ -140,7 +142,8 @@ function preflightDeps(context: LoopContext): PreflightDeps {
     nextRow: () => readNextRow(context.workflow.backlog, context.repoRoot, backlogPorts),
     checkHost: context.workflow.hostCheck,
     memoryStallPct: context.workflow.memoryStallPct,
-    readHost: readHostReadings,
+    minFreeGb: context.workflow.minFreeGb,
+    readHost: () => readHostReadings(context.runDir.path),
     readProcs: readProcEntries,
     stopRequested: () => context.runDir.stopRequested(),
     clock: systemClock,
@@ -294,11 +297,22 @@ export async function main(argv: string[]): Promise<number> {
   const workflow = await loadWorkflow(args.workflowPath, args.workflowRequired);
   const runDir = new RunDir(args.runDir ?? resolve(args.repoRoot, workflow.runDir));
   await runDir.acquireLock(process.pid, isProcessAlive);
+  let checkoutLock: Awaited<ReturnType<typeof acquireCheckoutLock>>;
+  try {
+    checkoutLock = await acquireCheckoutLock(args.repoRoot, runDir.path, process.pid, isProcessAlive);
+  } catch (error) {
+    await runDir.releaseLock();
+    throw error;
+  }
+  const releaseLocks = async (): Promise<void> => {
+    await runDir.releaseLock();
+    await checkoutLock.release();
+  };
   const context = await loopContextOf(args, workflow, runDir);
   journalSignals({
     on: (signal, handler) => process.once(signal, handler),
     emit: context.emit,
-    release: () => runDir.releaseLock(),
+    release: releaseLocks,
     exit: (code) => process.exit(code),
   });
   try {
@@ -313,11 +327,12 @@ export async function main(argv: string[]): Promise<number> {
     });
     await recordInterrupted(context);
     await reapSession(runDirMarks(runDir.path), { processes: new ProcfsSessionProcesses(), clock: systemClock, timing: STARTUP_REAP_TIMING, emit: context.emit });
+    await compressOldTranscripts(runDir.path).catch(() => {});
     return await runLoop(context, choice);
   } finally {
     // A command the workflow started on the last event (a page on loop_halted) must not be cut off by exiting.
     await context.engine.idle();
-    await runDir.releaseLock();
+    await releaseLocks();
   }
 }
 

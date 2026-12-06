@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { followLines, shouldWake } from "./watch.ts";
+import { watch } from "./workflow-commands.ts";
 
 describe("shouldWake", () => {
   const wake = ["needs_answer", "loop_halted"] as const;
@@ -70,5 +71,47 @@ describe("followLines", () => {
     });
 
     assert.deepEqual(seen, ["partial"]);
+  });
+});
+
+describe("autopilot watch --types", () => {
+  let repo = "";
+  beforeEach(async () => {
+    repo = await mkdtemp(join(tmpdir(), "watch-cmd-"));
+    await mkdir(join(repo, ".autopilot-run"), { recursive: true });
+  });
+  afterEach(async () => {
+    await rm(repo, { recursive: true, force: true });
+  });
+
+  it("refuses unknown or removed event names instead of silently ignoring them", async () => {
+    await assert.rejects(
+      watch(["--repo", repo, "--types", "needs_answer,monthly_limit,weekly_limit"], () => {}, AbortSignal.timeout(300)),
+      /monthly_limit.*weekly_limit.*autopilot events/,
+    );
+  });
+
+  it("refuses blank entries in --types", async () => {
+    await assert.rejects(
+      watch(["--repo", repo, "--types", "needs_answer,"], () => {}, AbortSignal.timeout(300)),
+      /autopilot events/,
+    );
+  });
+
+  it("accepts valid event names and emits only matching events", async () => {
+    await writeFile(
+      join(repo, ".autopilot-run", "events.jsonl"),
+      '{"type":"iteration_done"}\n{"type":"needs_answer","id":"q1"}\n',
+    );
+    const seen: string[] = [];
+    const controller = new AbortController();
+    const run = watch(["--repo", repo, "--from-start", "--types", "needs_answer"], (line) => {
+      seen.push(line);
+      controller.abort();
+    }, controller.signal);
+    await run;
+
+    assert.equal(seen.length, 1);
+    assert.match(seen[0] ?? "", /"type":"needs_answer"/);
   });
 });

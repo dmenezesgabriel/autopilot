@@ -141,7 +141,7 @@ describe("parseWorkflow wrapper rules", () => {
   it("refuses a rule with no program, or an unknown key, naming the path", () => {
     assert.throws(() => parse("preflight: { wrappers: [{ ignore_args: [-h] }] }"), /wrappers\[0\]\.program: expected a non-empty string/);
     assert.throws(() => parse("preflight: { wrappers: [{ program: q, ignore: [] }] }"), /wrappers\[0\]: unknown key "ignore"/);
-    assert.throws(() => parse("preflight: { wrapper: true }"), /preflight: unknown key "wrapper"; expected one of leftover, wrappers, host_check, memory_stall_pct/);
+    assert.throws(() => parse("preflight: { wrapper: true }"), /preflight: unknown key "wrapper"; expected one of leftover, wrappers, host_check, memory_stall_pct, min_free_gb/);
   });
 });
 
@@ -191,6 +191,14 @@ describe("parseWorkflow backlog sources", () => {
     assert.throws(() => parse("preflight: { memory_stall_pct: -1 }"), /preflight\.memory_stall_pct: expected a number from 0 to 100, got -1/);
     assert.throws(() => parse("preflight: { memory_stall_pct: 101 }"), /preflight\.memory_stall_pct: expected a number from 0 to 100, got 101/);
     assert.throws(() => parse("preflight: { memory_stall_pct: high }"), /preflight\.memory_stall_pct: expected a number, got "high"/);
+  });
+
+  it("requires 1 GiB free disk space by default, accepts 0 to disable, and refuses negative values", () => {
+    assert.equal(parse("").minFreeGb, 1);
+    assert.equal(parse("preflight: { min_free_gb: 0 }").minFreeGb, 0);
+    assert.equal(parse("preflight: { min_free_gb: 2.5 }").minFreeGb, 2.5);
+    assert.throws(() => parse("preflight: { min_free_gb: -0.5 }"), /preflight\.min_free_gb: expected a number 0 or above, got -0.5/);
+    assert.throws(() => parse("preflight: { min_free_gb: plenty }"), /preflight\.min_free_gb: expected a number, got "plenty"/);
   });
 });
 

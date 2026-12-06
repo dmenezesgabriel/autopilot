@@ -22,6 +22,23 @@ export async function isIgnoredByGit(repoRoot: string, path: string): Promise<bo
   }
 }
 
+/**
+ * The absolute path of this checkout's git metadata directory (`<repo>/.git` for a main checkout, or
+ * `<repo>/.git/worktrees/<name>` for a linked worktree), or null when `repoRoot` is not a git repository.
+ */
+export async function gitDirOf(repoRoot: string): Promise<string | null> {
+  try {
+    const { stdout } = await run("git", ["rev-parse", "--path-format=absolute", "--git-dir"], {
+      cwd: repoRoot,
+      env: gitEnv(),
+    });
+    const dir = stdout.trim();
+    return dir === "" ? null : dir;
+  } catch {
+    return null;
+  }
+}
+
 /** Reads the two git facts an iteration is judged by: the commit at HEAD and whether the tree is clean. */
 export class GitCli implements GitProbe {
   constructor(private readonly repoRoot: string) {}

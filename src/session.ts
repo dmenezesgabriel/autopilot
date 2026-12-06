@@ -27,6 +27,7 @@ import { OrderBook, ordersPrompt, type Order } from "./orders.ts";
 import { SessionOrders } from "./session-orders.ts";
 import { newSessionMark, ProcfsSessionProcesses, REAP_TIMING, reapSession, SESSION_MARK } from "./session-reaper.ts";
 import { MarkedTurnCensus } from "./turn-census.ts";
+import { compressOldTranscripts } from "./transcript-retention.ts";
 import { executeModeOf } from "./workflow.ts";
 
 const BACKGROUND_POLL_MS = 10_000;
@@ -321,6 +322,7 @@ export async function runSession(
     await session.spawned.stop();
     await session.askServer?.stop();
     await reapSession(session.mark, { processes: new ProcfsSessionProcesses(), clock: systemClock, timing: REAP_TIMING, emit: context.emit });
+    await compressOldTranscripts(context.runDir.path).catch(() => {});
   }
 }
 

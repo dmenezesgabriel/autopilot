@@ -4,7 +4,7 @@ import { relative, resolve } from "node:path";
 import { runDirFor, runDirOf, splitRepo } from "./ctl.ts";
 import { describeChoice } from "./agent-choice.ts";
 import { describeNextSession } from "./next-session.ts";
-import { EVENTS, EVENT_NAMES, type EventSpec, type LoopEvent } from "./event-registry.ts";
+import { EVENTS, EVENT_NAMES, isEventName, type EventName, type EventSpec, type LoopEvent } from "./event-registry.ts";
 import { requiredValue } from "./flags.ts";
 import { describeGuide } from "./guide.ts";
 import { isIgnoredByGit } from "./git-probe.ts";
@@ -130,11 +130,22 @@ export async function watch(args: string[], out: (line: string) => void, signal:
   const runDir = await runDirFor(repoRoot, workflowFlag);
   const workflow = await loadWorkflow(workflowPath, false);
   const types = requiredValue(rest, "--types", "a comma-separated list of event names");
-  const wake = (types === null ? workflow.wake : types.split(",")) as Workflow["wake"];
+  const wake = types === null ? workflow.wake : parseWatchTypes(types);
   await followLines(`${runDir.path}/events.jsonl`, (line) => {
     const event = parseLine(line);
     if (event !== null && shouldWake(event, wake)) out(line);
   }, { fromStart: rest.includes("--from-start"), pollMs: 1000, signal });
+}
+
+/** Validates `--types a,b` against the event registry so typos and retired event names fail fast. */
+function parseWatchTypes(raw: string): EventName[] {
+  const parts = raw.split(",").map((name) => name.trim());
+  const unknown = parts.filter((name) => !isEventName(name));
+  if (unknown.length > 0) {
+    const quoted = unknown.map((name) => JSON.stringify(name)).join(", ");
+    throw new Error(`--types: unknown event ${quoted} (${EVENT_NAMES.length} known; see \`autopilot events\`)`);
+  }
+  return parts as EventName[];
 }
 
 /** `--timeout` in seconds, 270 by default: the longest single wait a Devin orchestrator has been seen to block on. */

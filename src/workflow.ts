@@ -42,6 +42,8 @@ export type Workflow = {
   hostCheck: boolean;
   /** A new session waits while tasks stalled for memory more than this share (%) of the last minute; 0 waits on any stall. */
   memoryStallPct: number;
+  /** A new session waits while free disk space on the run directory's volume is below this many GiB; 0 disables the check. */
+  minFreeGb: number;
   limitProbe: LimitProbeKind;
   /** The choices a limit rotates through, in priority order; null sleeps or halts as it always did. */
   fallback: FallbackChain | null;
@@ -83,7 +85,7 @@ export function parseWorkflow(source: string, name: string): Workflow {
   onlyKeys(raw, TOP_KEYS, name);
   const schemaVersion = checkedSchemaVersion(raw, name);
   const plan = section(raw, "plan", ["follow_up", "stages"], name);
-  const preflight = section(raw, "preflight", ["leftover", "wrappers", "host_check", "memory_stall_pct"], name);
+  const preflight = section(raw, "preflight", ["leftover", "wrappers", "host_check", "memory_stall_pct", "min_free_gb"], name);
   const limits = section(raw, "limits", ["probe", "fallback"], name);
   const harnesses = harnessTable(raw, name);
   return {
@@ -99,6 +101,7 @@ export function parseWorkflow(source: string, name: string): Workflow {
     leftover: { rules: leftoverRules(preflight, name), wrappers: wrapperRules(preflight, name) },
     hostCheck: bool(preflight, "host_check", `${name}.preflight`, true),
     memoryStallPct: stallLimit(preflight, `${name}.preflight`),
+    minFreeGb: diskLimit(preflight, `${name}.preflight`),
     limitProbe: oneOf(limits, "probe", `${name}.limits`, ["cam", "none"], "none"),
     fallback: parseFallback(limits, harnesses, name),
     wake: wakeEvents(raw, name),
@@ -171,11 +174,18 @@ function requiredCommand(obj: Obj, where: string): string | string[] {
 }
 
 const DEFAULT_MEMORY_STALL_PCT = 5;
+const DEFAULT_MIN_FREE_GB = 1;
 
 /** `preflight.memory_stall_pct`: a share of the last minute, 0 to 100. */
 function stallLimit(preflight: Obj, where: string): number {
   const pct = number(preflight, "memory_stall_pct", where, DEFAULT_MEMORY_STALL_PCT);
   return pct >= 0 && pct <= 100 ? pct : fail(`${where}.memory_stall_pct`, "a number from 0 to 100", pct);
+}
+
+/** `preflight.min_free_gb`: minimum free disk space in GiB before starting a session; 0 disables the check. */
+function diskLimit(preflight: Obj, where: string): number {
+  const gb = number(preflight, "min_free_gb", where, DEFAULT_MIN_FREE_GB);
+  return gb >= 0 ? gb : fail(`${where}.min_free_gb`, "a number 0 or above", gb);
 }
 
 function positiveSeconds(obj: Obj, where: string): number {

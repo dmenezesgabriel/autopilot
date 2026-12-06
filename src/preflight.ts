@@ -1,5 +1,5 @@
 import type { LoopEvent } from "./event-registry.ts";
-import { readdir, readFile, readlink } from "node:fs/promises";
+import { readdir, readFile, readlink, statfs } from "node:fs/promises";
 import { cpus, loadavg } from "node:os";
 import type { Clock } from "./clock.ts";
 import { hintFor, isWrapper, type WrapperRule } from "./process-wrapper.ts";
@@ -10,6 +10,8 @@ export type HostReadings = {
   load1: number;
   cores: number;
   memoryStallAvg60: number;
+  /** Bytes available to unprivileged processes on the run directory's filesystem; null when unreadable. */
+  freeBytes?: number | null;
 };
 export type ProcEntry = { pid: number; cwd: string; cmdline: string };
 
@@ -24,11 +26,14 @@ export type LeftoverPolicy = { rules: LeftoverRule[]; wrappers: WrapperRule[] };
  */
 type Blocker = { kind: string; reason: string };
 
+const GIB = 1024 ** 3;
+
 /**
- * Wait while load exceeds the cores or tasks stall for memory more than the limit allows. The stall is the
- * kernel's `some avg60`, and any stall at all would hold the loop on the noise a full swap makes.
+ * Wait while load exceeds the cores, tasks stall for memory more than the limit allows, or free disk space
+ * falls below the floor. The stall is the kernel's `some avg60`, and any stall at all would hold the loop on
+ * the noise a full swap makes.
  */
-function hostBusyBlocker(readings: HostReadings, memoryStallPct: number): Blocker | null {
+function hostBusyBlocker(readings: HostReadings, memoryStallPct: number, minFreeGb = 0): Blocker | null {
   if (readings.load1 > readings.cores) {
     return {
       kind: "host_load",
@@ -41,11 +46,20 @@ function hostBusyBlocker(readings: HostReadings, memoryStallPct: number): Blocke
       reason: `tasks stalled for memory ${readings.memoryStallAvg60}% of the last minute (limit ${memoryStallPct}%)`,
     };
   }
+  if (minFreeGb > 0 && readings.freeBytes !== undefined && readings.freeBytes !== null) {
+    const freeGb = readings.freeBytes / GIB;
+    if (freeGb < minFreeGb) {
+      return {
+        kind: "host_disk",
+        reason: `only ${freeGb.toFixed(2)} GiB free on disk (limit ${minFreeGb} GiB)`,
+      };
+    }
+  }
   return null;
 }
 
-export function hostBusyReason(readings: HostReadings, memoryStallPct: number): string | null {
-  return hostBusyBlocker(readings, memoryStallPct)?.reason ?? null;
+export function hostBusyReason(readings: HostReadings, memoryStallPct: number, minFreeGb = 0): string | null {
+  return hostBusyBlocker(readings, memoryStallPct, minFreeGb)?.reason ?? null;
 }
 
 /**
@@ -77,9 +91,13 @@ function isLeftover(cmdline: string, policy: LeftoverPolicy): boolean {
  * file, and a kernel without it (PSI off, some containers) or another OS reads as no stall: a host the
  * loop cannot read must not stop it, and `preflight.host_check: false` turns the whole check off.
  */
-export async function readHostReadings(): Promise<HostReadings> {
-  const pressure = await readFile("/proc/pressure/memory", "utf8").catch(() => null);
-  return { load1: loadavg()[0] ?? 0, cores: cpus().length, memoryStallAvg60: memoryStallOf(pressure) };
+export async function readHostReadings(diskPath: string = process.cwd()): Promise<HostReadings> {
+  const [pressure, fs] = await Promise.all([
+    readFile("/proc/pressure/memory", "utf8").catch(() => null),
+    statfs(diskPath).catch(() => null),
+  ]);
+  const freeBytes = fs === null ? null : fs.bavail * fs.bsize;
+  return { load1: loadavg()[0] ?? 0, cores: cpus().length, memoryStallAvg60: memoryStallOf(pressure), freeBytes };
 }
 
 /** The `some avg60` figure of a pressure file's text; null (no such file) and unreadable text are 0. */
@@ -120,6 +138,8 @@ export type PreflightDeps = {
   checkHost: boolean;
   /** A memory stall above this share (%) of the last minute holds a session back; 0 holds on any. */
   memoryStallPct: number;
+  /** Minimum free disk space in GiB before starting a session; 0 disables the disk check. */
+  minFreeGb?: number;
   readHost(): Promise<HostReadings>;
   readProcs(): Promise<ProcEntry[]>;
   stopRequested(): Promise<boolean>;
@@ -209,7 +229,9 @@ function describeProcess(entry: ProcEntry, policy: LeftoverPolicy): string {
 }
 
 async function blockingReason(deps: PreflightDeps): Promise<Blocker | null> {
-  const busy = deps.checkHost ? hostBusyBlocker(await deps.readHost(), deps.memoryStallPct) : null;
+  const busy = deps.checkHost
+    ? hostBusyBlocker(await deps.readHost(), deps.memoryStallPct, deps.minFreeGb ?? 0)
+    : null;
   if (busy) return busy;
   const left = leftoversIn(await deps.readProcs(), deps.repoRoot, deps.leftover);
   if (left.length === 0) return null;

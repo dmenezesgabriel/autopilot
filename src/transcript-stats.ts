@@ -2,6 +2,8 @@ import { createReadStream } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import type { Readable } from "node:stream";
+import { createGunzip } from "node:zlib";
 
 /** What one agent session's frame transcript (`acp-*.jsonl`) says about its cost, calls and context pressure. */
 export type TranscriptStats = {
@@ -53,14 +55,15 @@ function isCompactionDone(message: Record<string, unknown>): boolean {
   return typeof method === "string" && method.includes("compaction") && params?.status === "completed";
 }
 
-/** Folds one transcript. Frames are read as a stream: a long session is tens of megabytes. */
+/** Folds one transcript (raw `.jsonl` or gzipped `.jsonl.gz`). Frames are read as a stream: a long session is tens of megabytes. */
 export async function readTranscript(path: string, file: string): Promise<TranscriptStats> {
   const stats: TranscriptStats = {
     file, sessionId: null, agent: null, costUsd: null, llmCalls: 0, compactions: 0, firstFrameMs: null, lastFrameMs: null,
   };
   const newSessionIds = new Set<unknown>();
   const seenCalls = new Set<string>();
-  for await (const line of createInterface({ input: createReadStream(path) })) {
+  const input = openTranscriptStream(path);
+  for await (const line of createInterface({ input })) {
     const frame = parseFrame(line);
     if (frame === null) continue;
     stats.firstFrameMs ??= frame.atMs;
@@ -68,6 +71,14 @@ export async function readTranscript(path: string, file: string): Promise<Transc
     foldFrame(stats, frame, newSessionIds, seenCalls);
   }
   return stats;
+}
+
+function openTranscriptStream(path: string): Readable {
+  const source = createReadStream(path);
+  if (!path.endsWith(".gz")) return source;
+  const gunzip = createGunzip();
+  source.on("error", (error) => gunzip.destroy(error));
+  return source.pipe(gunzip);
 }
 
 function foldFrame(
@@ -97,10 +108,14 @@ function foldFrame(
   }
 }
 
-/** Every transcript in a run directory, by the session id its own frames name. */
+/** Every transcript in a run directory (raw or gzipped), by the session id its own frames name. */
 export async function readTranscripts(runDir: string): Promise<Map<string, TranscriptStats>> {
   const bySession = new Map<string, TranscriptStats>();
-  const files = (await readdir(runDir)).filter((name) => /^acp-.*\.jsonl$/.test(name)).sort();
+  const names = new Set(await readdir(runDir));
+  const files = [...names]
+    .filter((name) => /^acp-.*\.jsonl(\.gz)?$/.test(name))
+    .filter((name) => !name.endsWith(".gz") || !names.has(name.slice(0, -3)))
+    .sort();
   for (const file of files) {
     const stats = await readTranscript(join(runDir, file), file);
     if (stats.sessionId !== null) bySession.set(stats.sessionId, stats);
