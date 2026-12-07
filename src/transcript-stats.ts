@@ -1,5 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { readdir } from "node:fs/promises";
+import { readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
@@ -109,7 +110,44 @@ function foldFrame(
   }
 }
 
-/** Every transcript in a run directory (raw or gzipped), by the session id its own frames name. */
+const CACHE_FILE = "transcript-stats.cache.json";
+const CACHE_VERSION = 1;
+
+type CachedEntry = { size: number; mtimeMs: number; stats: TranscriptStats };
+type StatsCache = { version: number; entries: Record<string, CachedEntry> };
+
+async function readCache(runDir: string): Promise<Record<string, CachedEntry>> {
+  try {
+    const raw = JSON.parse(await readFile(join(runDir, CACHE_FILE), "utf8")) as Partial<StatsCache>;
+    if (raw.version !== CACHE_VERSION || typeof raw.entries !== "object" || raw.entries === null) return {};
+    return raw.entries;
+  } catch {
+    return {};
+  }
+}
+
+async function writeCache(runDir: string, entries: Record<string, CachedEntry>): Promise<void> {
+  const target = join(runDir, CACHE_FILE);
+  const tmp = `${target}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(tmp, JSON.stringify({ version: CACHE_VERSION, entries } satisfies StatsCache));
+    await rename(tmp, target);
+  } catch {
+    await rm(tmp, { force: true }).catch(() => undefined);
+  }
+}
+
+function cachedStatsFor(entry: CachedEntry | undefined, file: string, size: number, mtimeMs: number): TranscriptStats | null {
+  if (entry === undefined) return null;
+  if (entry.size !== size || entry.mtimeMs !== mtimeMs) return null;
+  return entry.stats?.file === file ? entry.stats : null;
+}
+
+/**
+ * Every transcript in a run directory (raw or gzipped), by the session id its own frames name.
+ * Finished transcripts are immutable, so parsed stats are cached in `transcript-stats.cache.json`
+ * keyed by filename, byte size, and mtimeMs; an active or modified transcript misses and re-parses.
+ */
 export async function readTranscripts(runDir: string): Promise<Map<string, TranscriptStats>> {
   const bySession = new Map<string, TranscriptStats>();
   const names = new Set(await readdir(runDir));
@@ -117,9 +155,19 @@ export async function readTranscripts(runDir: string): Promise<Map<string, Trans
     .filter((name) => /^acp-.*\.jsonl(\.gz)?$/.test(name))
     .filter((name) => !name.endsWith(".gz") || !names.has(name.slice(0, -3)))
     .sort();
+  const previous = await readCache(runDir);
+  const next: Record<string, CachedEntry> = {};
+  let dirty = false;
   for (const file of files) {
-    const stats = await readTranscript(join(runDir, file), file);
+    const fullPath = join(runDir, file);
+    const info = await stat(fullPath);
+    const hit = cachedStatsFor(previous[file], file, info.size, info.mtimeMs);
+    const stats = hit ?? (await readTranscript(fullPath, file));
+    if (hit === null) dirty = true;
+    next[file] = { size: info.size, mtimeMs: info.mtimeMs, stats };
     if (stats.sessionId !== null) bySession.set(stats.sessionId, stats);
   }
+  if (Object.keys(previous).some((name) => !Object.hasOwn(next, name))) dirty = true;
+  if (dirty) await writeCache(runDir, next);
   return bySession;
 }

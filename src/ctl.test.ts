@@ -342,7 +342,7 @@ describe("operator commands while the workflow does not read", () => {
 
 describe("the operator commands", () => {
   it("routes each operator command, and nothing else, to runCtl", () => {
-    for (const name of ["status", "answer", "reply", "use", "stop", "pause", "resume", "steer", "tail", "order", "orders", "report", "service"]) assert.ok(isCtlCommand(name), name);
+    for (const name of ["status", "answer", "reply", "use", "stop", "pause", "resume", "steer", "tail", "order", "orders", "decisions", "report", "service"]) assert.ok(isCtlCommand(name), name);
     for (const name of ["run", "watch", "toString", "constructor", ""]) assert.equal(isCtlCommand(name), false, name);
   });
 
@@ -423,5 +423,63 @@ describe("pause, resume, steer, and tail commands", () => {
 
     const shown = await runCtl(["tail", "--turns", "1", "--repo", repo]);
     assert.match(shown, /Fixed it\./);
+  });
+});
+
+describe("decisions, scored report (--by/--since), and status health lines", () => {
+  let repo = "";
+  let run = "";
+
+  beforeEach(async () => {
+    repo = await mkdtemp(join(tmpdir(), "ctl-analytics-"));
+    run = join(repo, ".autopilot-run");
+    await mkdir(run, { recursive: true });
+  });
+  afterEach(async () => {
+    await rm(repo, { recursive: true, force: true });
+  });
+
+  it("searches recorded decisions by --query, --row, --last, and --json", async () => {
+    await writeFile(join(run, "events.jsonl"), [
+      { at: "2026-12-01T10:00:00Z", type: "iteration_started", row: "R-1", head: "a1" },
+      { at: "2026-12-01T10:01:00Z", type: "needs_answer", id: "q1", questions: [{ header: "DB", question: "SQLite or Postgres?" }] },
+      { at: "2026-12-01T10:02:00Z", type: "answer_received", id: "q1", answer: ["SQLite"], why: "Zero external services in local mode" },
+      { at: "2026-12-02T10:00:00Z", type: "iteration_started", row: "R-2", head: "a2" },
+      { at: "2026-12-02T10:01:00Z", type: "needs_reply", id: "r1", why: "no_commit", lastMessage: "USB cable unplugged" },
+      { at: "2026-12-02T10:02:00Z", type: "reply_received", id: "r1", answer: "Use mock device", why: "Hardware offline" },
+    ].map((e) => JSON.stringify(e)).join("\n") + "\n");
+
+    const byQuery = await runCtl(["decisions", "--query", "SQLite local", "--repo", repo]);
+    assert.match(byQuery, /\[R-1\]/);
+    assert.match(byQuery, /Zero external services/);
+    assert.doesNotMatch(byQuery, /\[R-2\]/);
+
+    const byRowJson = JSON.parse(await runCtl(["decisions", "--row", "R-2", "--json", "--repo", repo])) as Array<{ id: string }>;
+    assert.deepEqual(byRowJson.map((d) => d.id), ["r1"]);
+  });
+
+  it("runs report --by model and --by row without requiring git commits, and validates --by/--since", async () => {
+    await writeFile(join(run, "events.jsonl"), [
+      { at: "2026-12-06T10:00:00Z", type: "iteration_started", row: "R-1", head: "a1" },
+      { at: "2026-12-06T10:01:00Z", type: "session_started", sessionId: "s1", agent: "devin", model: "swe-2-high" },
+      { at: "2026-12-06T10:30:00Z", type: "iteration_done", head: "b1" },
+      { at: "2026-12-06T10:30:05Z", type: "order_closed", id: 1 },
+      { at: "2026-12-06T11:00:00Z", type: "iteration_started", row: "R-1", head: "b1" },
+      { at: "2026-12-06T11:01:00Z", type: "session_started", sessionId: "s2", agent: "devin", model: "swe-2-high" },
+    ].map((e) => JSON.stringify(e)).join("\n") + "\n");
+
+    const byModel = await runCtl(["report", "--by", "model", "--repo", repo]);
+    assert.match(byModel, /devin\/swe-2-high/);
+    assert.match(byModel, /100%/);
+
+    const byRow = await runCtl(["report", "--by", "row", "--repo", repo]);
+    assert.match(byRow, /R-1/);
+
+    const status = await runCtl(["status", "--repo", repo]);
+    assert.match(status, /row R-1 load: 2 iters/);
+    assert.ok(status.trimEnd().endsWith(`orchestrating this loop? \`autopilot guide --repo ${repo}\` says how`));
+
+    await assert.rejects(() => runCtl(["report", "--by", "bogus", "--repo", repo]), /--by: expected "model" or "row"/);
+    await assert.rejects(() => runCtl(["report", "--since", "bad", "--repo", repo]), /--since: expected/);
   });
 });

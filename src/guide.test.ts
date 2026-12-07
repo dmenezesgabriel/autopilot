@@ -34,7 +34,7 @@ describe("autopilot guide: the orchestrator's brief, for this repository", () =>
   it("names the repository and the commands with its path filled in, so each can be run as printed", () => {
     const text = describeGuide(facts());
 
-    for (const command of ["status", "pending", "wait", "watch", "tail", "pause", "resume", "steer", "stop"]) assert.match(text, new RegExp(`autopilot ${command} --repo /work/app`));
+    for (const command of ["status", "pending", "wait", "watch", "tail", "pause", "resume", "steer", "decisions", "stop"]) assert.match(text, new RegExp(`autopilot ${command} --repo /work/app`));
     assert.match(text, /autopilot answer <id> --repo \/work\/app --why "<evidence>" "<label>"/);
     assert.match(text, /autopilot reply <id> --repo \/work\/app --why "<reason>" "<text>"/);
   });

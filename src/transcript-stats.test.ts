@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -105,5 +105,63 @@ describe("readTranscripts", () => {
 
     assert.deepEqual([...bySession.keys()], ["dup"]);
     assert.equal(bySession.get("dup")?.file, "acp-same.jsonl");
+  });
+
+  it("caches parsed transcript stats by file size and mtime, and re-parses when a file grows", async () => {
+    const file = join(dir, "acp-live.jsonl");
+    await writeFile(file, [
+      frame(100, { id: 1, method: "session/new" }),
+      frame(150, { id: 1, result: { sessionId: "live-1" } }),
+      frame(200, usage({ cost: { amount: 0.4, currency: "USD" } })),
+    ].join("\n"));
+
+    const first = await readTranscripts(dir);
+    assert.equal(first.get("live-1")?.costUsd, 0.4);
+
+    // Cache file must exist with exact entry for acp-live.jsonl.
+    const cachePath = join(dir, "transcript-stats.cache.json");
+    const cached = JSON.parse(await readFile(cachePath, "utf8")) as {
+      version: number;
+      entries: Record<string, { size: number; mtimeMs: number; stats: { costUsd: number | null } }>;
+    };
+    assert.equal(cached.version, 1);
+    assert.equal(cached.entries["acp-live.jsonl"]?.stats.costUsd, 0.4);
+
+    // Mutate cached value while leaving file size & mtime unchanged: second read must hit cache.
+    cached.entries["acp-live.jsonl"]!.stats.costUsd = 9.99;
+    await writeFile(cachePath, JSON.stringify(cached));
+    const hit = await readTranscripts(dir);
+    assert.equal(hit.get("live-1")?.costUsd, 9.99);
+
+    // Append a new cost frame to the transcript (changes size & mtime): cache must miss and re-parse.
+    await writeFile(file, [
+      frame(100, { id: 1, method: "session/new" }),
+      frame(150, { id: 1, result: { sessionId: "live-1" } }),
+      frame(200, usage({ cost: { amount: 0.4, currency: "USD" } })),
+      frame(300, usage({ cost: { amount: 1.85, currency: "USD" } })),
+    ].join("\n"));
+    const updatedStat = await stat(file);
+    await utimes(file, new Date(updatedStat.atimeMs), new Date(updatedStat.mtimeMs + 1000));
+
+    const miss = await readTranscripts(dir);
+    assert.equal(miss.get("live-1")?.costUsd, 1.85);
+  });
+
+  it("recovers cleanly from a corrupt cache file and prunes entries for deleted transcripts", async () => {
+    const f1 = join(dir, "acp-one.jsonl");
+    const f2 = join(dir, "acp-two.jsonl");
+    await writeFile(f1, [frame(1, { id: 1, method: "session/new" }), frame(2, { id: 1, result: { sessionId: "s1" } })].join("\n"));
+    await writeFile(f2, [frame(1, { id: 1, method: "session/new" }), frame(2, { id: 1, result: { sessionId: "s2" } })].join("\n"));
+    const cachePath = join(dir, "transcript-stats.cache.json");
+    await writeFile(cachePath, "{not valid json");
+
+    const rebuilt = await readTranscripts(dir);
+    assert.deepEqual([...rebuilt.keys()].sort(), ["s1", "s2"]);
+
+    await rm(f2);
+    const pruned = await readTranscripts(dir);
+    assert.deepEqual([...pruned.keys()], ["s1"]);
+    const after = JSON.parse(await readFile(cachePath, "utf8")) as { entries: Record<string, unknown> };
+    assert.deepEqual(Object.keys(after.entries), ["acp-one.jsonl"]);
   });
 });

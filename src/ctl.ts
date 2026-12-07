@@ -18,6 +18,16 @@ import { checkAnswer, checkStop, type AnswerRequest, type LoopLiveness } from ".
 import { RunDir, isProcessAlive } from "./run-dir.ts";
 import { listOrders, orderCommand } from "./order-commands.ts";
 import { DEFAULT_TAIL_OPTIONS, formatTranscriptTail, latestTranscriptIn, readTranscriptTail } from "./transcript-tail.ts";
+import {
+  analyzeJournal,
+  formatAlerts,
+  formatModelReport,
+  formatRowReport,
+  formatStatusHealth,
+  parseSince,
+} from "./analytics.ts";
+import { extractDecisions, formatDecisions, searchDecisions } from "./decisions.ts";
+import type { LoopEvent } from "./event-registry.ts";
 
 const USAGE = `usage:
   status                       what runs, what waits, what finished, what was decided
@@ -35,10 +45,11 @@ const USAGE = `usage:
   order [--for <row>] [--after <row>] <text>   an order given to matching sessions until a commit's \`Order-Done: <n>\` closes it
   order close <n> [--why <evidence>]   close it yourself
   orders                       the open orders, then the closed ones with who closed them and on what evidence
+  decisions [--query <terms>] [--row <id>] [--last n] [--json]  search past operator answers, replies, and --why rationales
   service print|install [run.ts flags...]   the systemd user unit that starts the loop at boot and
                                       restarts a crash; install writes it, enabling it is yours to do
-  report [--json]              per agent and outcome: iterations, commits, hours, cost, calls,
-                                      compactions; restarts the loop did not choose; limit waits
+  report [--since <48h|7d|ISO>] [--by model|row] [--json]   per agent/outcome, per model, or per row;
+                                      drift alerts, restarts, limit waits, and where the time went
 every command: --repo <dir> picks the repository (default: cwd), whose autopilot.yaml names the run
 directory; --run-dir <dir> or AUTOPILOT_RUN_DIR names it outright (needed only when autopilot.yaml is not YAML)`;
 
@@ -49,13 +60,15 @@ async function livenessOf(runDir: RunDir): Promise<LoopLiveness> {
 
 async function status(context: RunContext, repoRoot: string): Promise<string> {
   const { pid, alive } = await livenessOf(context.runDir);
-  const summary = summarizeJournal(await context.runDir.readEvents());
+  const events = await context.runDir.readEvents();
+  const summary = summarizeJournal(events);
   const paused = await context.runDir.readPause();
   const pauseLine = paused === null
     ? []
     : [`paused: ${paused.reason ?? "by operator"}${paused.at ? ` (since ${paused.at})` : ""}`];
+  const healthLines = formatStatusHealth(analyzeJournal(events, alive ? { nowMs: Date.now() } : {}));
   const hint = `orchestrating this loop? \`autopilot guide --repo ${repoRoot}\` says how`;
-  return [describeSummary(summary, pid, alive, await nextSessionLines(context)), ...pauseLine, hint].join("\n");
+  return [describeSummary(summary, pid, alive, await nextSessionLines(context)), ...pauseLine, ...healthLines, hint].join("\n");
 }
 
 /** Writes the answer or reply the loop waits on, after checking the journal and the lock say one does. */
@@ -243,17 +256,73 @@ async function nextSessionLines(context: RunContext): Promise<string[]> {
   return describeNextSession(context.runDir, context.workflow);
 }
 
-async function report(runDir: RunDir, repoRoot: string, json: boolean): Promise<string> {
-  const events = await runDir.readEvents();
-  if (events.length === 0) return `no iterations yet: ${runDir.path}/events.jsonl holds no events`;
+function sliceEventsSince(events: readonly LoopEvent[], sinceMs: number): LoopEvent[] {
+  const first = events.findIndex((event) => event.type === "iteration_started" && Date.parse(String(event["at"])) >= sinceMs);
+  return first === -1 ? [] : events.slice(first);
+}
+
+async function decisions({ context, argv }: CtlInvocation): Promise<string> {
+  const flags = argv.slice(1);
+  const json = flags.includes("--json");
+  const withoutJson = flags.filter((flag) => flag !== "--json");
+  const { value: queryFlag, rest: afterQuery } = splitFlag(withoutJson, "--query", "search terms");
+  const { value: rowFlag, rest: afterRow } = splitFlag(afterQuery, "--row", "a backlog row id");
+  const { value: lastFlag, rest: positional } = splitFlag(afterRow, "--last", "a positive integer");
+  const badFlag = positional.find((arg) => arg.startsWith("-"));
+  if (badFlag !== undefined) throw new Error(`decisions: unknown flag ${JSON.stringify(badFlag)}`);
+  let last: number | undefined;
+  if (lastFlag !== null) {
+    const n = Number(lastFlag);
+    if (!Number.isInteger(n) || n < 1) throw new Error(`--last: expected a positive integer, got ${JSON.stringify(lastFlag)}`);
+    last = n;
+  }
+  const query = queryFlag ?? (positional.length > 0 ? positional.join(" ") : undefined);
+  const all = extractDecisions(await context.runDir.readEvents());
+  const hits = searchDecisions(all, {
+    ...(query === undefined ? {} : { query }),
+    ...(rowFlag === null ? {} : { row: rowFlag }),
+    ...(last === undefined ? {} : { last }),
+  });
+  if (json) return JSON.stringify(hits, null, 2);
+  return formatDecisions(hits, {
+    total: all.length,
+    ...(query === undefined ? {} : { query }),
+    ...(rowFlag === null ? {} : { row: rowFlag }),
+  });
+}
+
+async function report({ context, repoRoot, argv }: CtlInvocation): Promise<string> {
+  const flags = argv.slice(1);
+  const json = flags.includes("--json");
+  const withoutJson = flags.filter((flag) => flag !== "--json");
+  const { value: sinceFlag, rest: afterSince } = splitFlag(withoutJson, "--since", "a duration like 24h, 48h, 7d or an ISO timestamp");
+  const { value: byFlag, rest: stray } = splitFlag(afterSince, "--by", "model or row");
+  if (stray.length > 0) throw new Error(`report: unknown argument ${JSON.stringify(stray[0])}`);
+  if (byFlag !== null && byFlag !== "model" && byFlag !== "row") {
+    throw new Error(`--by: expected "model" or "row", got ${JSON.stringify(byFlag)}`);
+  }
+  const sinceMs = sinceFlag === null ? undefined : parseSince(sinceFlag);
+  const events = await context.runDir.readEvents();
+  if (events.length === 0) return `no iterations yet: ${context.runDir.path}/events.jsonl holds no events`;
+  const analytics = analyzeJournal(events, sinceMs === undefined ? {} : { sinceMs });
+  if (byFlag === "model") return json ? JSON.stringify(analytics, null, 2) : formatModelReport(analytics);
+  if (byFlag === "row") return json ? JSON.stringify(analytics, null, 2) : formatRowReport(analytics);
+  const scopedEvents = sinceMs === undefined ? events : sliceEventsSince(events, sinceMs);
+  if (scopedEvents.length === 0) {
+    return json
+      ? JSON.stringify({ rows: [], restarts: [], limitWaits: [], time: null, alerts: analytics.alerts }, null, 2)
+      : `no iterations since ${sinceFlag}`;
+  }
   const git = new GitCli(repoRoot);
   const built = await buildReport({
-    events,
+    events: scopedEvents,
     headNow: await git.head(),
     commitsBetween: (from, to) => git.countCommits(from, to),
-    transcripts: await readTranscripts(runDir.path),
+    transcripts: await readTranscripts(context.runDir.path),
   });
-  return json ? JSON.stringify(built, null, 2) : formatReport(built);
+  if (json) return JSON.stringify({ ...built, alerts: analytics.alerts }, null, 2);
+  const alertLines = formatAlerts(analytics.alerts);
+  return alertLines.length > 0 ? `${formatReport(built)}\n\n${alertLines.join("\n")}` : formatReport(built);
 }
 
 /** The unit for a repository, built from where this checkout lives and which node runs it. */
@@ -316,7 +385,8 @@ const CTL_COMMANDS: Record<string, (invocation: CtlInvocation) => Promise<string
   tail,
   order: ({ context, argv }) => orderCommand(context.runDir.path, argv.slice(1)),
   orders: ({ context }) => listOrders(context.runDir.path),
-  report: ({ context, repoRoot, argv }) => report(context.runDir, repoRoot, argv.includes("--json")),
+  decisions,
+  report,
   service: ({ repoRoot, workflow, argv }) =>
     service(argv[1] ?? "", repoRoot, workflow === null ? argv.slice(2) : ["--workflow", resolve(repoRoot, workflow), ...argv.slice(2)]),
 };

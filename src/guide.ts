@@ -89,7 +89,8 @@ function steps(repo: string): string[] {
     "       use only to stop wrong work right now (otherwise use `order`, or `reply` when the worker already stopped)",
     `     autopilot stop --repo ${repo}      the loop exits after the current iteration; never kill it`,
     `     autopilot use <harness> [--model <id>] [--effort <value>]   the next session's agent; \`use --reset\` undoes`,
-    `     autopilot report --repo ${repo}    what the run cost and shipped`,
+    `     autopilot decisions --repo ${repo} [--query "<terms>"] [--row <id>]   search past operator answers, replies, and --why rationales before re-deciding`,
+    `     autopilot report --repo ${repo} [--since 48h|7d] [--by model|row]   scored run health, per-model/row breakdown, and drift alerts`,
   ];
 }
 
