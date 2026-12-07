@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Clock } from "./clock.ts";
 import type { LoopEvent } from "./event-registry.ts";
 import { nodeProcfs, parseStat, type ProcfsIo } from "./proc-tree.ts";
+import type { LeftoverRule } from "./workflow.ts";
 
 /**
  * The environment variable that marks every process a session starts. A child inherits it, so a daemon
@@ -10,6 +11,9 @@ import { nodeProcfs, parseStat, type ProcfsIo } from "./proc-tree.ts";
  * needs nothing from the host to find them.
  */
 export const SESSION_MARK = "AUTOPILOT_SESSION";
+
+/** Setting `AUTOPILOT_KEEP_ALIVE=1` (or `true`) in a process's environment exempts it from session reaping. */
+export const KEEP_ALIVE_ENV = "AUTOPILOT_KEEP_ALIVE";
 
 /**
  * A fresh mark for one session's processes. It starts with the run directory, so a loop that starts on
@@ -28,7 +32,7 @@ export function runDirMarks(runDir: string): string {
 }
 
 /** A live process that carries a session's mark. */
-export type MarkedProcess = { pid: number; ppid?: number; argv: string[] };
+export type MarkedProcess = { pid: number; ppid?: number; argv: string[]; keepAlive?: boolean };
 
 /** Where the reaper finds and signals a session's processes; the real one reads /proc, a test supplies a fake. */
 export interface SessionProcesses {
@@ -52,6 +56,8 @@ export type ReapDeps = {
   clock: Clock;
   timing: ReapTiming;
   emit(event: LoopEvent): Promise<void>;
+  /** Command-line patterns exempted from reaping (shared host daemons such as adb or Gradle). */
+  ignore?: readonly LeftoverRule[];
 };
 
 /**
@@ -88,11 +94,19 @@ export function commandLineOf(argv: string[]): string {
   return argv.join(" ").slice(0, 120);
 }
 
+function isSpared(process: MarkedProcess, ignore: readonly LeftoverRule[]): boolean {
+  if (process.keepAlive === true) return true;
+  if (ignore.length === 0) return false;
+  const cmdline = process.argv.join(" ");
+  return ignore.some((rule) => rule.match.test(cmdline) && (rule.alsoMatch?.test(cmdline) ?? true));
+}
+
 /** The session's processes still alive once none is left or `ms` has passed. */
 async function outlasting(prefix: string, deps: ReapDeps, ms: number): Promise<MarkedProcess[]> {
+  const ignore = deps.ignore ?? [];
   const deadline = deps.clock.now() + ms;
   for (;;) {
-    const left = await deps.processes.marked(prefix);
+    const left = (await deps.processes.marked(prefix)).filter((entry) => !isSpared(entry, ignore));
     if (left.length === 0 || deps.clock.now() >= deadline) return left;
     await deps.clock.sleep(deps.timing.pollMs);
   }
@@ -133,7 +147,9 @@ export class ProcfsSessionProcesses implements SessionProcesses {
   private async read(pid: number, markEntry: string): Promise<MarkedProcess | null> {
     try {
       const environ = await this.fs.readFile(`${this.procRoot}/${pid}/environ`);
-      if (!environ.split("\0").some((variable) => variable.startsWith(markEntry))) return null;
+      const vars = environ.split("\0");
+      if (!vars.some((variable) => variable.startsWith(markEntry))) return null;
+      const keepAlive = vars.some((variable) => variable === `${KEEP_ALIVE_ENV}=1` || variable === `${KEEP_ALIVE_ENV}=true`);
       const [cmdline, stat] = await Promise.all([
         this.fs.readFile(`${this.procRoot}/${pid}/cmdline`),
         this.fs.readFile(`${this.procRoot}/${pid}/stat`).catch(() => ""),
@@ -143,6 +159,7 @@ export class ProcfsSessionProcesses implements SessionProcesses {
         pid,
         ...(parsed === null ? {} : { ppid: parsed.ppid }),
         argv: cmdline.split("\0").filter((word) => word !== ""),
+        ...(keepAlive ? { keepAlive: true } : {}),
       };
     } catch {
       return null;

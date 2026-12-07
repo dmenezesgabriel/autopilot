@@ -131,6 +131,68 @@ describe("loadWorkflow", () => {
     await assert.rejects(() => loadWorkflow(path, true), (error: Error) => error.message.includes(path) && error.message.includes("version is missing"));
     await assert.rejects(() => loadWorkflow(path, false), /version is missing/, "an optional file that exists is still checked");
   });
+
+  it("merges extends bases with child overrides, concatenates rules/preflight, puts child handlers first, and loads rules_files", async () => {
+    await writeFile(join(dir, "base.yaml"), [
+      "version: 1",
+      "harness: devin",
+      "harnesses:",
+      "  devin: { model: swe-2-high }",
+      "  claude: { model: sonnet }",
+      "env:",
+      "  REVIEW_MODEL: base-model",
+      "  SHARED_FLAG: '1'",
+      "rules: ['Base rule.']",
+      "preflight:",
+      "  wrappers: [{ program: jobq }]",
+      "on:",
+      "  iteration_done:",
+      "    - name: base-review",
+      "      do: { run: ['echo', 'base'] }",
+    ].join("\n"));
+    await writeFile(join(dir, "extra-rules.md"), "Rule from markdown file.\n");
+    const child = join(dir, "autopilot.yaml");
+    await writeFile(child, [
+      "version: 1",
+      "extends: base.yaml",
+      "harness: opencode",
+      "harnesses:",
+      "  devin: { effort: high }",
+      "  opencode: { model: fast }",
+      "env:",
+      "  REVIEW_MODEL: repo-model",
+      "rules_files: [extra-rules.md]",
+      "rules: ['Repo rule.']",
+      "preflight:",
+      "  reap_ignore: [{ match: 'adb' }]",
+      "on:",
+      "  iteration_done:",
+      "    - name: repo-notify",
+      "      do: { run: ['echo', 'repo'] }",
+    ].join("\n"));
+
+    const wf = await loadWorkflow(child, true);
+
+    assert.equal(wf.harness, "opencode");
+    assert.deepEqual(wf.harnesses["devin"], { model: "swe-2-high", effort: "high", command: null });
+    assert.deepEqual(wf.harnesses["claude"], { model: "sonnet", effort: null, command: null });
+    assert.deepEqual(wf.harnesses["opencode"], { model: "fast", effort: null, command: null });
+    assert.deepEqual(wf.env, { REVIEW_MODEL: "repo-model", SHARED_FLAG: "1" });
+    assert.deepEqual(wf.rules, ["Rule from markdown file.", "Base rule.", "Repo rule."]);
+    assert.equal(wf.leftover.wrappers.length, 1);
+    assert.equal(wf.reapIgnore.length, 1);
+    assert.deepEqual(wf.handlers.map((h) => h.name), ["repo-notify", "base-review"]);
+  });
+
+  it("rejects extends cycles and missing rules_files clearly", async () => {
+    await writeFile(join(dir, "a.yaml"), "version: 1\nextends: b.yaml\n");
+    await writeFile(join(dir, "b.yaml"), "version: 1\nextends: a.yaml\n");
+    await assert.rejects(() => loadWorkflow(join(dir, "a.yaml"), true), /extends cycle/);
+
+    const bad = join(dir, "missing-rules.yaml");
+    await writeFile(bad, "version: 1\nrules_files: [no-such-rules.md]\n");
+    await assert.rejects(() => loadWorkflow(bad, true), /rules_files.*no-such-rules\.md/);
+  });
 });
 
 describe("parseWorkflow wrapper rules", () => {
@@ -141,7 +203,15 @@ describe("parseWorkflow wrapper rules", () => {
   it("refuses a rule with no program, or an unknown key, naming the path", () => {
     assert.throws(() => parse("preflight: { wrappers: [{ ignore_args: [-h] }] }"), /wrappers\[0\]\.program: expected a non-empty string/);
     assert.throws(() => parse("preflight: { wrappers: [{ program: q, ignore: [] }] }"), /wrappers\[0\]: unknown key "ignore"/);
-    assert.throws(() => parse("preflight: { wrapper: true }"), /preflight: unknown key "wrapper"; expected one of leftover, wrappers, host_check, memory_stall_pct, min_free_gb/);
+    assert.throws(() => parse("preflight: { wrapper: true }"), /preflight: unknown key "wrapper"; expected one of leftover, wrappers, reap_ignore, host_check, memory_stall_pct, min_free_gb/);
+  });
+
+  it("reads preflight.reap_ignore patterns with optional also_match", () => {
+    const wf = parse("preflight:\n  reap_ignore:\n    - { match: '\\badb\\b', also_match: 'fork-server' }\n    - { match: 'GradleDaemon' }\n");
+    assert.equal(wf.reapIgnore.length, 2);
+    assert.ok(wf.reapIgnore[0]?.match.test("adb fork-server"));
+    assert.ok(wf.reapIgnore[0]?.alsoMatch?.test("adb fork-server"));
+    assert.equal(wf.reapIgnore[1]?.alsoMatch, null);
   });
 });
 

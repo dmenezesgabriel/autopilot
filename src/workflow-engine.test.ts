@@ -4,8 +4,9 @@ import { describe, it } from "node:test";
 import type { AgentChoice } from "./agent-choice.ts";
 import type { Answer, AnswerFile, MailboxFiles } from "./mailbox.ts";
 import { parseWorkflow } from "./workflow.ts";
-import { WorkflowEngine, type EnginePorts } from "./workflow-engine.ts";
+import { WorkflowEngine, type CommandOptions, type EnginePorts } from "./workflow-engine.ts";
 import { WorkflowMailboxFiles } from "./workflow-hook.ts";
+import type { CommandSideEffects } from "./command-runner.ts";
 
 class FakePorts implements EnginePorts {
   answers: Array<[string, Answer, string]> = [];
@@ -19,7 +20,7 @@ class FakePorts implements EnginePorts {
   async writeAnswer(id: string, answer: Answer, why: string): Promise<void> { this.answers.push([id, answer, why]); }
   async writeChoice(choice: AgentChoice): Promise<void> { this.choices.push(choice); }
   async requestStop(): Promise<void> { this.stops += 1; }
-  async run(command: string | string[], _event: LoopEvent, timeoutMs: number): Promise<void> {
+  async run(command: string | string[], _event: LoopEvent, timeoutMs: number, _options?: CommandOptions): Promise<CommandSideEffects | void> {
     this.runs.push([command, timeoutMs]);
     if (this.failRun) throw new Error("notify.sh ended with exit 3");
   }
@@ -261,5 +262,67 @@ describe("WorkflowMailboxFiles", () => {
 
     assert.equal(journal.events.length, 1);
     assert.equal(ports.stops, 0);
+  });
+
+  it("fans out all matching side-effect handlers while keeping first-match for decision handlers", async () => {
+    const ports = new FakePorts();
+    const { engine } = engineFor(`
+  iteration_done:
+    - name: review
+      do: { check: ["./review.sh", "{{head}}"] }
+    - name: notify
+      do: { run: ["./notify.sh", "{{head}}"] }
+  needs_reply:
+    - name: first-reply
+      do: { reply: "one" }
+    - name: second-reply
+      do: { reply: "two" }
+    - name: audit-log
+      do: { run: ["./audit.sh"] }
+`, ports);
+    const files = new WorkflowMailboxFiles(new Journal(), engine);
+
+    await files.appendEvent({ type: "iteration_done", head: "abc" });
+    await files.appendEvent(WAITING);
+    await engine.idle();
+
+    assert.deepEqual(ports.runs.map((r) => r[0]), [["./review.sh", "abc"], ["./notify.sh", "abc"], ["./audit.sh"]]);
+    assert.deepEqual(ports.answers, [["r1", "one", "workflow first-reply"]]);
+  });
+
+  it("propagates AUTOPILOT_ENV / AUTOPILOT_OUTPUT across sequential do actions and retries transient failures", async () => {
+    let attempts = 0;
+    const seenOptions: Array<{ command: string | string[]; env?: Record<string, string>; cwd?: string }> = [];
+    const ports = new FakePorts();
+    ports.run = async (command, _event, _timeout, options) => {
+      seenOptions.push({ command, env: options?.env, cwd: options?.cwd });
+      if (Array.isArray(command) && command[0] === "./flaky.sh") {
+        attempts += 1;
+        if (attempts < 2) throw new Error("transient network error");
+        return { env: { FROM_STEP1: "ok" }, outputs: { path: "/tmp/out.md" } };
+      }
+      return undefined;
+    };
+    const wf = parseWorkflow(`version: 1
+env: { BASE_KEY: base }
+on:
+  iteration_done:
+    - name: chain
+      do:
+        - run: { command: ["./flaky.sh"], cwd: "tools", env: { STEP_KEY: s1 }, retry: { attempts: 3, delay_seconds: 0 } }
+        - run: { command: ["./consume.sh", "{{outputs.path}}"] }
+`, "w.yaml");
+    const engine = new WorkflowEngine(wf.handlers, ports, wf.env);
+    const files = new WorkflowMailboxFiles(new Journal(), engine);
+
+    await files.appendEvent({ type: "iteration_done", head: "abc" });
+    await engine.idle();
+
+    assert.equal(attempts, 2);
+    assert.equal(seenOptions.length, 3);
+    assert.equal(seenOptions[0]?.cwd, "tools");
+    assert.deepEqual(seenOptions[0]?.env, { BASE_KEY: "base", STEP_KEY: "s1" });
+    assert.deepEqual(seenOptions[2]?.command, ["./consume.sh", "/tmp/out.md"]);
+    assert.deepEqual(seenOptions[2]?.env, { BASE_KEY: "base", FROM_STEP1: "ok" });
   });
 });

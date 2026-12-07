@@ -1,7 +1,7 @@
 import type { LoopEvent } from "./event-registry.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { allHold, holds, parseCondition, placeholdersIn, render, valuesAt } from "./conditions.ts";
+import { allHold, holds, parseCondition, parseWhen, placeholdersIn, render, valuesAt } from "./conditions.ts";
 
 const REPLY: LoopEvent = { type: "needs_reply", id: "r1", why: "no_commit", lastMessage: "I will wait for the host to calm", waitedMs: 700000 };
 const ASK: LoopEvent = {
@@ -55,6 +55,23 @@ describe("conditions", () => {
     assert.throws(() => when("why", { starts: "a" }), /when\.why: unknown key "starts"/);
     assert.throws(() => when("why", { matches: "(" }), /when\.why\.matches: not a valid regular expression/);
     assert.throws(() => when("waitedMs", { gte: "many" }), /when\.waitedMs\.gte: expected a number/);
+  });
+
+  it("supports not and any boolean combinators while still validating nested fields", () => {
+    const seen: string[] = [];
+    const conditions = parseWhen(
+      {
+        not: { why: "dirty_tree" },
+        any: [{ waitedMs: { gte: 1_000_000 } }, { lastMessage: { contains: "host" } }],
+      },
+      "when",
+      (field) => void seen.push(field),
+    );
+
+    assert.deepEqual(seen, ["why", "waitedMs", "lastMessage"]);
+    assert.equal(allHold(REPLY, conditions), true);
+    assert.equal(allHold({ ...REPLY, why: "dirty_tree" }, conditions), false);
+    assert.equal(allHold({ ...REPLY, lastMessage: "other" }, conditions), false);
   });
 });
 

@@ -1,17 +1,28 @@
 import { AGENT_NAMES } from "./agents/index.ts";
-import { parseCondition, placeholdersIn, type Condition } from "./conditions.ts";
+import { parseWhen, placeholdersIn, type Condition } from "./conditions.ts";
 import { EVENTS, isEventName, type EventName } from "./event-registry.ts";
 import { asObject, fail, list, number, onlyKeys, optionalText, regex, text, type Obj } from "./shape.ts";
 
 /** How a `needs_answer` handler picks each question's option. */
 export type AnswerChoice = "recommended" | "first" | { choose: RegExp };
 
+/** Optional retry policy for transient `run`/`check` hook failures. */
+export type RetryPolicy = { attempts: number; delayMs: number };
+
+export type CommandActionFields = {
+  command: string | string[];
+  timeoutMs: number;
+  env?: Record<string, string>;
+  cwd?: string;
+  retry?: RetryPolicy;
+};
+
 export type Action =
   | { kind: "answer"; choice: AnswerChoice }
   | { kind: "reply"; text: string }
-  | { kind: "run"; command: string | string[]; timeoutMs: number }
+  | ({ kind: "run" } & CommandActionFields)
   /** A run whose exit 1 means findings for the orchestrator to judge, not a broken workflow. */
-  | { kind: "check"; command: string | string[]; timeoutMs: number }
+  | ({ kind: "check" } & CommandActionFields)
   | { kind: "use"; agent: string | null; model: string | null; effort: string | null }
   | { kind: "stop" }
   | { kind: "yield"; reason: string };
@@ -70,10 +81,7 @@ function parseHandler(event: EventName, raw: unknown, at: number): Handler {
   const where = `on.${event}[${at}]`;
   const obj = asObject(raw, where);
   onlyKeys(obj, ["name", "when", "why", "do"], where);
-  const when = Object.entries(asObject(obj["when"] ?? {}, `${where}.when`)).map(([path, value]) => {
-    checkField(event, path, `${where}.when.${path}`);
-    return parseCondition(path, value, `${where}.when`);
-  });
+  const when = parseWhen(obj["when"], `${where}.when`, (path, fieldWhere) => checkField(event, path, fieldWhere));
   const actions = actionList(obj["do"], where).map((action, k) => parseAction(event, action, `${where}.do[${k}]`));
   if (actions.length === 0) return fail(`${where}.do`, "at least one action", obj["do"]);
   return { event, name: text(obj, "name", where, `${event}#${at}`), when, why: optionalText(obj, "why", where), actions };
@@ -114,7 +122,10 @@ function parseAction(event: EventName, raw: unknown, where: string): Action {
 
 function templated(value: unknown, event: EventName, where: string): string {
   if (typeof value !== "string" || value === "") return fail(where, "a non-empty text", value);
-  for (const field of placeholdersIn(value)) checkField(event, field, `${where} {{${field}}}`);
+  for (const field of placeholdersIn(value)) {
+    if (field.startsWith("outputs.")) continue;
+    checkField(event, field, `${where} {{${field}}}`);
+  }
   return value;
 }
 
@@ -127,12 +138,41 @@ function parseChoice(value: unknown, where: string): AnswerChoice {
 
 type CommandKind = "run" | "check";
 
+function parseActionEnv(raw: unknown, where: string): Record<string, string> | undefined {
+  if (raw === undefined) return undefined;
+  const obj = asObject(raw, where);
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (typeof value !== "string") fail(`${where}.${key}`, "a string", value);
+    env[key] = value;
+  }
+  return env;
+}
+
+function parseRetry(raw: unknown, where: string): RetryPolicy | undefined {
+  if (raw === undefined) return undefined;
+  const obj = asObject(raw, where);
+  onlyKeys(obj, ["attempts", "delay_seconds"], where);
+  const attempts = number(obj, "attempts", where, 1);
+  if (!Number.isInteger(attempts) || attempts < 1) return fail(`${where}.attempts`, "an integer 1 or above", attempts);
+  const delaySec = number(obj, "delay_seconds", where, 5);
+  if (delaySec < 0) return fail(`${where}.delay_seconds`, "a number 0 or above", delaySec);
+  return { attempts, delayMs: delaySec * 1000 };
+}
+
 /** `run` and `check` take a command the same three ways; only what the loop makes of its exit differs. */
 function parseRun(kind: CommandKind, value: unknown, event: EventName, where: string): Action {
   if (typeof value === "string" || Array.isArray(value)) return runOf(kind, value, event, where, RUN_TIMEOUT_SECONDS);
   const obj = asObject(value, where);
-  onlyKeys(obj, ["command", "timeout_seconds"], where);
-  return runOf(kind, obj["command"], event, `${where}.command`, number(obj, "timeout_seconds", where, RUN_TIMEOUT_SECONDS));
+  onlyKeys(obj, ["command", "timeout_seconds", "env", "cwd", "retry"], where);
+  const extras: Partial<Pick<CommandActionFields, "env" | "cwd" | "retry">> = {};
+  const env = parseActionEnv(obj["env"], `${where}.env`);
+  if (env !== undefined) extras.env = env;
+  const cwd = optionalText(obj, "cwd", where);
+  if (cwd !== null) extras.cwd = cwd;
+  const retry = parseRetry(obj["retry"], `${where}.retry`);
+  if (retry !== undefined) extras.retry = retry;
+  return { ...runOf(kind, obj["command"], event, `${where}.command`, number(obj, "timeout_seconds", where, RUN_TIMEOUT_SECONDS)), ...extras };
 }
 
 function runOf(kind: CommandKind, command: unknown, event: EventName, where: string, seconds: number): Action {

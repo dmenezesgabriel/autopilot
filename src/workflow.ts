@@ -1,5 +1,7 @@
 import { messageOf } from "./error-message.ts";
 import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { AGENT_NAMES, profileFor } from "./agents/index.ts";
 import { EVENT_NAMES, defaultWakeEvents, isEventName, type EventName } from "./event-registry.ts";
 import { asObject, bool, fail, lines, list, number, onlyKeys, optionalText, oneOf, regex, text, type Obj } from "./shape.ts";
@@ -37,7 +39,13 @@ export type Workflow = {
   /** Per harness, the mode an approved plan is carried out in; a harness left out uses its own default (bypass, auto or build by name). */
   executeModes: Record<string, string>;
   rules: string[];
+  /** Paths of external rule files declared in `rules_files:` (loaded into `rules` by `loadWorkflow`). */
+  rulesFiles: string[];
+  /** Default environment variables passed to every workflow `run`/`check` hook (overridden by per-action `env:`). */
+  env: Record<string, string>;
   leftover: { rules: LeftoverRule[]; wrappers: WrapperRule[] };
+  /** Process patterns exempted from end-of-session reaping (shared host daemons such as adb or Gradle). */
+  reapIgnore: LeftoverRule[];
   /** Whether a busy host (load above the cores, tasks stalled for memory) holds a new session back. */
   hostCheck: boolean;
   /** A new session waits while tasks stalled for memory more than this share (%) of the last minute; 0 waits on any stall. */
@@ -71,7 +79,35 @@ export const WORKFLOW_SCHEMA_VERSION = 1;
 export const DEFAULT_WORKFLOW_FILE = "autopilot.yaml";
 
 const DEFAULT_RUN_DIR_NAME = ".autopilot-run";
-const TOP_KEYS = ["version", "prompt", "run_dir", "backlog", "harness", "harnesses", "plan", "rules", "preflight", "limits", "wake", "on"] as const;
+const TOP_KEYS = [
+  "version",
+  "prompt",
+  "run_dir",
+  "backlog",
+  "harness",
+  "harnesses",
+  "plan",
+  "rules",
+  "rules_files",
+  "env",
+  "extends",
+  "preflight",
+  "limits",
+  "wake",
+  "on",
+] as const;
+
+/** Parses a YAML `env:` mapping of string keys to string values; empty when omitted. */
+export function parseEnvMap(raw: unknown, where: string): Record<string, string> {
+  if (raw === undefined) return {};
+  const obj = asObject(raw, where);
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (typeof value !== "string") fail(`${where}.${key}`, "a string", value);
+    env[key] = value;
+  }
+  return env;
+}
 
 /**
  * Reads a workflow over the defaults. A key the loop does not know, a value of the wrong shape or an
@@ -81,11 +117,15 @@ const TOP_KEYS = ["version", "prompt", "run_dir", "backlog", "harness", "harness
  * parseWorkflow("version: 1\nbacklog: { marker: '**open ← next' }", "autopilot.yaml").backlog.marker; // "**open ← next"
  */
 export function parseWorkflow(source: string, name: string): Workflow {
-  const raw = asObject(readYaml(source, name) ?? {}, name);
+  return parseWorkflowObject(asObject(readYaml(source, name) ?? {}, name), name);
+}
+
+function parseWorkflowObject(raw: Obj, name: string): Workflow {
   onlyKeys(raw, TOP_KEYS, name);
   const schemaVersion = checkedSchemaVersion(raw, name);
+  lines(raw, "extends", name);
   const plan = section(raw, "plan", ["follow_up", "stages"], name);
-  const preflight = section(raw, "preflight", ["leftover", "wrappers", "host_check", "memory_stall_pct", "min_free_gb"], name);
+  const preflight = section(raw, "preflight", ["leftover", "wrappers", "reap_ignore", "host_check", "memory_stall_pct", "min_free_gb"], name);
   const limits = section(raw, "limits", ["probe", "fallback"], name);
   const harnesses = harnessTable(raw, name);
   return {
@@ -98,7 +138,10 @@ export function parseWorkflow(source: string, name: string): Workflow {
     planFollowUp: parsePlanStages(plan, `${name}.plan`).send,
     executeModes: executeModes(raw, name),
     rules: lines(raw, "rules", name),
-    leftover: { rules: leftoverRules(preflight, name), wrappers: wrapperRules(preflight, name) },
+    rulesFiles: lines(raw, "rules_files", name),
+    env: parseEnvMap(raw["env"], `${name}.env`),
+    leftover: { rules: patternRules(preflight, "leftover", name), wrappers: wrapperRules(preflight, name) },
+    reapIgnore: patternRules(preflight, "reap_ignore", name),
     hostCheck: bool(preflight, "host_check", `${name}.preflight`, true),
     memoryStallPct: stallLimit(preflight, `${name}.preflight`),
     minFreeGb: diskLimit(preflight, `${name}.preflight`),
@@ -287,9 +330,9 @@ function chainElement(entry: unknown, harnesses: Record<string, HarnessSettings>
   };
 }
 
-function leftoverRules(preflight: Obj, name: string): LeftoverRule[] {
-  return list(preflight, "leftover", `${name}.preflight`).map((entry, at) => {
-    const where = `${name}.preflight.leftover[${at}]`;
+function patternRules(preflight: Obj, key: "leftover" | "reap_ignore", name: string): LeftoverRule[] {
+  return list(preflight, key, `${name}.preflight`).map((entry, at) => {
+    const where = `${name}.preflight.${key}[${at}]`;
     const obj = asObject(entry, where);
     onlyKeys(obj, ["match", "also_match"], where);
     const also = obj["also_match"];
@@ -334,12 +377,133 @@ export async function runDirNameOf(path: string): Promise<string> {
   return name;
 }
 
-/** Reads the file at `path`. A missing file is the defaults unless the caller named it, since a repository may need no workflow at all. */
+function resolveRefPath(ref: string, fromFile: string): string {
+  if (ref === "~" || ref.startsWith("~/")) return join(homedir(), ref.slice(2));
+  return resolve(dirname(fromFile), ref);
+}
+
+function asLineList(value: unknown): unknown[] {
+  if (value === undefined) return [];
+  return Array.isArray(value) ? value : [value];
+}
+
+function asPlainObj(value: unknown): Obj {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Obj) : {};
+}
+
+function mergeRecordOfObjects(base: unknown, child: unknown): Obj {
+  const b = asPlainObj(base);
+  const c = asPlainObj(child);
+  const out: Obj = { ...b };
+  for (const [key, val] of Object.entries(c)) {
+    out[key] = typeof val === "object" && val !== null && !Array.isArray(val) && typeof b[key] === "object" && b[key] !== null && !Array.isArray(b[key])
+      ? { ...(b[key] as Obj), ...(val as Obj) }
+      : val;
+  }
+  return out;
+}
+
+function mergePreflight(base: unknown, child: unknown): Obj {
+  const b = asPlainObj(base);
+  const c = asPlainObj(child);
+  const out: Obj = { ...b, ...c };
+  for (const key of ["leftover", "wrappers", "reap_ignore"]) {
+    if (b[key] !== undefined || c[key] !== undefined) {
+      out[key] = [...asLineList(b[key]), ...asLineList(c[key])];
+    }
+  }
+  return out;
+}
+
+function mergeHandlers(base: unknown, child: unknown): Obj {
+  const b = asPlainObj(base);
+  const c = asPlainObj(child);
+  const out: Obj = { ...b };
+  for (const [event, entries] of Object.entries(c)) {
+    // Child handlers come before base handlers so repo overrides win first-match decisions.
+    out[event] = [...asLineList(entries), ...asLineList(b[event])];
+  }
+  return out;
+}
+
+function mergeWorkflowObjects(base: Obj, child: Obj): Obj {
+  const merged: Obj = { ...base, ...child };
+  delete merged["extends"];
+  if (base["harnesses"] !== undefined || child["harnesses"] !== undefined) {
+    merged["harnesses"] = mergeRecordOfObjects(base["harnesses"], child["harnesses"]);
+  }
+  if (base["env"] !== undefined || child["env"] !== undefined) {
+    merged["env"] = { ...asPlainObj(base["env"]), ...asPlainObj(child["env"]) };
+  }
+  if (base["limits"] !== undefined || child["limits"] !== undefined) {
+    merged["limits"] = { ...asPlainObj(base["limits"]), ...asPlainObj(child["limits"]) };
+  }
+  if (base["preflight"] !== undefined || child["preflight"] !== undefined) {
+    merged["preflight"] = mergePreflight(base["preflight"], child["preflight"]);
+  }
+  if (base["rules"] !== undefined || child["rules"] !== undefined) {
+    merged["rules"] = [...asLineList(base["rules"]), ...asLineList(child["rules"])];
+  }
+  if (base["rules_files"] !== undefined || child["rules_files"] !== undefined) {
+    merged["rules_files"] = [...asLineList(base["rules_files"]), ...asLineList(child["rules_files"])];
+  }
+  if (base["on"] !== undefined || child["on"] !== undefined) {
+    merged["on"] = mergeHandlers(base["on"], child["on"]);
+  }
+  return merged;
+}
+
+async function readMergedRawWorkflow(filePath: string, trail: Set<string>): Promise<Obj> {
+  const abs = resolve(filePath);
+  if (trail.has(abs)) {
+    throw new Error(`${filePath}: extends cycle detected (${[...trail, abs].join(" -> ")})`);
+  }
+  trail.add(abs);
+  const raw = asObject(readYaml(await readFile(abs, "utf8"), filePath) ?? {}, filePath);
+  onlyKeys(raw, TOP_KEYS, filePath);
+  checkedSchemaVersion(raw, filePath);
+  const bases = lines(raw, "extends", filePath);
+  let acc: Obj = {};
+  for (const ref of bases) {
+    const basePath = resolveRefPath(ref, abs);
+    let baseRaw: Obj;
+    try {
+      baseRaw = await readMergedRawWorkflow(basePath, new Set(trail));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        throw new Error(`${filePath}.extends: base workflow ${JSON.stringify(ref)} does not exist (${basePath})`);
+      }
+      throw error;
+    }
+    acc = mergeWorkflowObjects(acc, baseRaw);
+  }
+  // Keep rules_files resolved relative to the file that declared them!
+  const ownRulesFiles = lines(raw, "rules_files", filePath).map((ref) => resolveRefPath(ref, abs));
+  const ownRaw: Obj = ownRulesFiles.length > 0 ? { ...raw, rules_files: ownRulesFiles } : raw;
+  return bases.length === 0 ? ownRaw : mergeWorkflowObjects(acc, ownRaw);
+}
+
+/** Reads the file at `path`, resolving any `extends:` bases and loading `rules_files:` into `rules`. */
 export async function loadWorkflow(path: string, required: boolean): Promise<Workflow> {
   try {
-    return parseWorkflow(await readFile(path, "utf8"), path);
+    const merged = await readMergedRawWorkflow(path, new Set());
+    const workflow = parseWorkflowObject(merged, path);
+    if (workflow.rulesFiles.length > 0) {
+      const loaded: string[] = [];
+      for (const file of workflow.rulesFiles) {
+        const resolved = resolveRefPath(file, path);
+        try {
+          const content = (await readFile(resolved, "utf8")).trim();
+          if (content !== "") loaded.push(content);
+        } catch (error) {
+          throw new Error(`${path}.rules_files: cannot read ${JSON.stringify(file)}: ${messageOf(error)}`);
+        }
+      }
+      workflow.rules = [...loaded, ...workflow.rules];
+    }
+    return workflow;
   } catch (error) {
-    const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
+    const missing = (error as NodeJS.ErrnoException).code === "ENOENT" && !(error instanceof Error && error.message.includes(".rules_files:"));
     if (missing && !required) return parseWorkflow(`version: ${WORKFLOW_SCHEMA_VERSION}\n`, path);
     if (missing) throw new WorkflowMissingError(`workflow file ${path} does not exist; \`autopilot init\` writes a starter one`);
     throw error;

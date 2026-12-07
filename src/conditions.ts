@@ -12,7 +12,10 @@ export type Matcher =
   | { op: "contains"; text: string }
   | { op: "exists"; yes: boolean };
 
-export type Condition = { path: string[]; matcher: Matcher };
+export type Condition =
+  | { path: string[]; matcher: Matcher }
+  | { op: "not"; conditions: Condition[] }
+  | { op: "any"; branches: Condition[][] };
 
 const isScalar = (value: unknown): value is Scalar =>
   value === null || ["string", "number", "boolean"].includes(typeof value);
@@ -29,6 +32,37 @@ const isScalar = (value: unknown): value is Scalar =>
 export function parseCondition(path: string, value: unknown, where: string): Condition {
   const here = `${where}.${path}`;
   return { path: path.split("."), matcher: isScalar(value) ? { op: "equals", value } : parseMatcher(value, here) };
+}
+
+/**
+ * Parses a `when:` mapping, supporting field matchers plus boolean combinators `not: { ... }`
+ * and `any: [ { ... }, ... ]`. Every leaf field path is validated with `checkField`.
+ */
+export function parseWhen(
+  raw: unknown,
+  where: string,
+  checkField: (path: string, at: string) => void,
+): Condition[] {
+  const obj = asObject(raw ?? {}, where);
+  return Object.entries(obj).map(([key, value]): Condition => {
+    const here = `${where}.${key}`;
+    if (key === "not") {
+      const inner = parseWhen(value, here, checkField);
+      if (inner.length === 0) return fail(here, "a non-empty condition object", value);
+      return { op: "not", conditions: inner };
+    }
+    if (key === "any") {
+      if (!Array.isArray(value) || value.length === 0) return fail(here, "a non-empty list of condition objects", value);
+      const branches = value.map((entry, idx) => {
+        const branch = parseWhen(entry, `${here}[${idx}]`, checkField);
+        if (branch.length === 0) return fail(`${here}[${idx}]`, "a non-empty condition object", entry);
+        return branch;
+      });
+      return { op: "any", branches };
+    }
+    checkField(key, here);
+    return parseCondition(key, value, where);
+  });
 }
 
 function parseMatcher(value: unknown, where: string): Matcher {
@@ -60,6 +94,10 @@ export function valuesAt(source: unknown, path: readonly string[]): unknown[] {
 }
 
 export function holds(event: LoopEvent, condition: Condition): boolean {
+  if ("op" in condition) {
+    if (condition.op === "not") return !allHold(event, condition.conditions);
+    return condition.branches.some((branch) => allHold(event, branch));
+  }
   const values = valuesAt(event, condition.path).filter((value) => value !== undefined);
   const { matcher } = condition;
   if (matcher.op === "exists") return matcher.yes === values.some((value) => value !== null);

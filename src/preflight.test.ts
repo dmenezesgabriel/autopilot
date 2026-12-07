@@ -65,6 +65,10 @@ describe("hostBusyReason", () => {
     const reason = hostBusyReason({ ...CALM, freeBytes: 0.42 * GIB }, LIMIT, 1);
     assertContains(reason, "0.42 GiB free on disk");
     assertContains(reason, "limit 1 GiB");
+
+    const tmpReason = hostBusyReason({ ...CALM, freeBytes: 20 * GIB, tmpFreeBytes: 0.25 * GIB }, LIMIT, 1);
+    assertContains(tmpReason, "0.25 GiB free on /tmp");
+    assertContains(tmpReason, "limit 1 GiB");
   });
 });
 

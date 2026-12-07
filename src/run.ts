@@ -10,7 +10,7 @@ import {
   type RefreshDeps,
 } from "./agent-choice.ts";
 import { readNextRow, type BacklogPorts } from "./backlog-source.ts";
-import { captureFirstLine, checkCommand, runCommand } from "./command-runner.ts";
+import { captureFirstLine, checkCommandDetailed, runCommand } from "./command-runner.ts";
 import { requiredValue } from "./flags.ts";
 import { GitCli } from "./git-probe.ts";
 import { readTextIfPresent } from "./optional-file.ts";
@@ -164,7 +164,7 @@ function preflightDeps(context: LoopContext): PreflightDeps {
 async function reloadWorkflow(context: LoopContext): Promise<void> {
   try {
     context.workflow = await loadWorkflow(context.workflowPath, context.workflowRequired);
-    context.engine.replace(context.workflow.handlers);
+    context.engine.replace(context.workflow.handlers, context.workflow.env);
   } catch (error) {
     await context.emit({ type: "workflow_invalid", error: messageOf(error) });
   }
@@ -241,31 +241,61 @@ async function recordInterrupted(context: LoopContext): Promise<void> {
 function workflowFiles(
   runDir: RunDir,
   repoRoot: string,
-  workflowHandlers: LoopContext["workflow"]["handlers"],
+  workflow: Workflow,
 ): { files: WorkflowMailboxFiles; engine: WorkflowEngine } {
   const inner = new DirectoryMailboxFiles(runDir.path, () => new Date().toISOString());
+  let currentIteration = 0;
+  let currentRow = "";
+  let currentStartHead = "";
   // The engine journals through the files that wrap it, so its own events pass the workflow like any other;
   // they exist only once the engine does, and the engine emits nothing before an event reaches it.
   let files: WorkflowMailboxFiles | undefined;
   const emitThroughFiles = (event: LoopEvent): Promise<void> => {
     if (files === undefined) throw new Error(`the workflow engine emitted ${event.type} before the journal that wraps it existed`);
+    if (event.type === "iteration_started") {
+      currentIteration += 1;
+      currentRow = typeof event["row"] === "string" ? event["row"] : "";
+      currentStartHead = typeof event["head"] === "string" ? event["head"] : "";
+    }
     return files.appendEvent(event);
   };
-  const engine = new WorkflowEngine(workflowHandlers, {
-    writeAnswer: (id, answer, why) => runDir.writeAnswer(id, answer, why),
-    writeChoice: (choice) => runDir.writeChoice(choice),
-    requestStop: () => runDir.requestStop(),
-    run: (command, event, timeoutMs) => runCommand(command, event, timeoutMs, { repoRoot, runDir: runDir.path }),
-    check: (command, event, timeoutMs) => checkCommand(command, event, timeoutMs, { repoRoot, runDir: runDir.path }),
-    emit: emitThroughFiles,
+  const hookEnv = (extra?: Record<string, string>): Record<string, string> => ({
+    ...(currentIteration > 0 ? { AUTOPILOT_ITERATION: String(currentIteration) } : {}),
+    ...(currentRow !== "" ? { AUTOPILOT_ROW: currentRow } : {}),
+    ...(currentStartHead !== "" ? { AUTOPILOT_START_HEAD: currentStartHead } : {}),
+    ...(extra ?? {}),
   });
+  const engine = new WorkflowEngine(
+    workflow.handlers,
+    {
+      writeAnswer: (id, answer, why) => runDir.writeAnswer(id, answer, why),
+      writeChoice: (choice) => runDir.writeChoice(choice),
+      requestStop: () => runDir.requestStop(),
+      run: (command, event, timeoutMs, options) =>
+        runCommand(command, event, timeoutMs, {
+          repoRoot,
+          runDir: runDir.path,
+          ...(options?.cwd === undefined ? {} : { cwd: options.cwd }),
+          env: hookEnv(options?.env),
+        }),
+      check: (command, event, timeoutMs, options) =>
+        checkCommandDetailed(command, event, timeoutMs, {
+          repoRoot,
+          runDir: runDir.path,
+          ...(options?.cwd === undefined ? {} : { cwd: options.cwd }),
+          env: hookEnv(options?.env),
+        }),
+      emit: emitThroughFiles,
+    },
+    workflow.env,
+  );
   files = new WorkflowMailboxFiles(inner, engine);
   return { files, engine };
 }
 
 /** The loop's context for this start: the repository, its workflow and run directory, and the journal they write to. */
 async function loopContextOf(args: RunArguments, workflow: Workflow, runDir: RunDir): Promise<LoopContext> {
-  const { files, engine } = workflowFiles(runDir, args.repoRoot, workflow.handlers);
+  const { files, engine } = workflowFiles(runDir, args.repoRoot, workflow);
   return {
     repoRoot: args.repoRoot,
     workflowPath: args.workflowPath,
@@ -315,10 +345,18 @@ export async function main(argv: string[]): Promise<number> {
     await runDir.releaseLock();
     await checkoutLock.release();
   };
+  let activeCleanup: (() => Promise<void>) | null = null;
   const context = await loopContextOf(args, workflow, runDir);
+  context.setActiveCleanup = (fn) => {
+    activeCleanup = fn;
+  };
   journalSignals({
-    on: (signal, handler) => process.once(signal, handler),
+    on: (signal, handler) => process.on(signal, handler),
     emit: context.emit,
+    cleanup: async () => {
+      await activeCleanup?.();
+      await context.engine.idle();
+    },
     release: releaseLocks,
     exit: (code) => process.exit(code),
   });
@@ -333,7 +371,13 @@ export async function main(argv: string[]): Promise<number> {
       planFollowUp: planFollowUpOf(context),
     });
     await recordInterrupted(context);
-    await reapSession(runDirMarks(runDir.path), { processes: new ProcfsSessionProcesses(), clock: systemClock, timing: STARTUP_REAP_TIMING, emit: context.emit });
+    await reapSession(runDirMarks(runDir.path), {
+      processes: new ProcfsSessionProcesses(),
+      clock: systemClock,
+      timing: STARTUP_REAP_TIMING,
+      emit: context.emit,
+      ignore: context.workflow.reapIgnore,
+    });
     await compressOldTranscripts(runDir.path).catch(() => {});
     return await runLoop(context, choice);
   } finally {

@@ -18,8 +18,11 @@ The version changes only when a key is renamed or removed, or when what a key me
 
 ```yaml
 version: 1
+extends: ~/.config/autopilot/base.yaml   # optional base YAML file(s) merged underneath this file
 prompt: prompt-execution.md      # instructions attached to each session's opening prompt
 run_dir: .autopilot-run          # journal and agent transcripts (read at start only); add it to .gitignore
+env:                             # default env vars passed to every `run`/`check` hook
+  REVIEW_MODEL: fast
 backlog:
   source: markdown               # markdown | command: where the next row comes from
   file: docs/backlog.md          # markdown only
@@ -35,11 +38,14 @@ plan:                                            # every session starts in plan 
     plan: {}                                     # the read-only stage; nothing to set
     execute: { after: plan, send: "/engineering-mode pick the skills that fit the plan, then carry it out" }
                                                  # switches to harnesses.<name>.modes.execute, then sends this with the plan
+rules_files:                     # external markdown/text files re-read into `rules` each iteration
+  - docs/loop-rules.md
 rules:                           # lines stated to every session after the prompt
   - "..."
 preflight:
   host_check: true               # a busy host (load above the cores, tasks stalled for memory) holds a session back
   memory_stall_pct: 5            # the memory stall that counts as busy: % of the last minute (0 holds on any stall)
+  min_free_gb: 1                 # minimum free GiB on run_dir and /tmp before starting a session (0 disables)
   wrappers:                      # a program that wraps a job that is queued or running (a job queue)
     - program: jobq              # file name, run directly or as the script a shell runs
       ignore_args: [--status]    # first arguments that print and exit and queue nothing
@@ -47,6 +53,8 @@ preflight:
   leftover:                      # processes a finished session leaves; a new session waits, never kills
     - match: '\b(vite|vitest)\b'
     - { match: '\bchrome\b', also_match: '--headless' }   # both must match
+  reap_ignore:                   # shared host daemons exempted from end-of-session reaping
+    - { match: '\badb\b', also_match: 'fork-server' }
 limits:
   probe: cam                     # none | cam, see below
   fallback:                      # the choices a long limit rotates through, in priority order
@@ -77,9 +85,14 @@ The workflow file is executable configuration: a `command` here, like a `run` ac
 
 A wrapper rule exists because a session's job can outlive the session: a gate whose first steps are `tsc` and `eslint` has no name a `leftover` pattern could match, but the queue's wrapper around it stays alive until it ends. The rule checks the program being run, not the text of the command line, so `grep jobq notes.md` is not a wrapper, and a shell running the program's script is looked through (`bash /path/jobq gate.sh`). Nothing about any particular queue is built in: the program is named only in the workflow that uses it. A rule for a program that is not run directly or by `bash`, `sh`, `zsh` or `dash` (an interpreter such as `python3 taskq`) cannot see it; use a `leftover` pattern there.
 
-**What a session leaves, the loop ends.** Every process a session starts carries `AUTOPILOT_SESSION=<run dir>#<id>` in its environment, the agent's children and any daemon they detach included. When the session ends the loop gives them 30 seconds to end on their own (a session-end hook that closes browsers finishes), then sends SIGTERM, then SIGKILL five seconds later, and journals `session_leftovers_stopped` with what it stopped. A loop that starts on a run directory first stops whatever an earlier, killed loop's sessions left there. Nothing is looked up by name or by working directory, and no tool is assumed: a job runner that copies the caller's environment into its own unit passes the mark on, and its job ends with the session too. The leftover and wrapper rules above still hold a new session back for processes the loop did not start. A wait on one cause that lasts 30 minutes journals `preflight_stuck`, once, which wakes an orchestrator. The same mark is read at the start and the end of every turn: `turn_processes` lists the session's processes alive when the turn ended, each with `startedThisTurn`, so a job the agent walked away from can be told from a helper that was already running. It is a record only; the loop does nothing with it.
+**What a session leaves, the loop ends.** Every process a session starts carries `AUTOPILOT_SESSION=<run dir>#<id>` in its environment, the agent's children and any daemon they detach included. When the session ends the loop gives them 30 seconds to end on their own (a session-end hook that closes browsers finishes), then sends SIGTERM, then SIGKILL five seconds later, and journals `session_leftovers_stopped` with what it stopped. Shared host daemons (such as an `adb` server or Gradle daemon) can be spared via `preflight.reap_ignore` patterns or by starting them with `AUTOPILOT_KEEP_ALIVE=1` in their environment. A loop that starts on a run directory first stops whatever an earlier, killed loop's sessions left there (honoring `reap_ignore` and `AUTOPILOT_KEEP_ALIVE=1`). On `SIGTERM`/`SIGINT`/`SIGHUP`, the loop runs bounded graceful teardown (stopping the active session, reaping marked children, draining in-flight `on:` hooks) before releasing locks and exiting 0; a second signal exits immediately. Nothing is looked up by name or by working directory, and no tool is assumed: a job runner that copies the caller's environment into its own unit passes the mark on, and its job ends with the session too. The leftover and wrapper rules above still hold a new session back for processes the loop did not start. A wait on one cause that lasts 30 minutes journals `preflight_stuck`, once, which wakes an orchestrator. The same mark is read at the start and the end of every turn: `turn_processes` lists the session's processes alive when the turn ended, each with `startedThisTurn`, so a job the agent walked away from can be told from a helper that was already running. It is a record only; the loop does nothing with it.
 
-Leftover detection reads `/proc`, so it sees nothing off Linux; the busy-host check reads the load from the OS and the memory stall from Linux's pressure file when the kernel has one, and a host it cannot read is not busy. The memory stall is the kernel's `some avg60`, and it holds a session only above `preflight.memory_stall_pct` (default 5, % of the last minute): with swap full the kernel stalls tasks by fractions of a percent all the time, and in the journals measured here every memory wait began at 0.01-1.41%, so a limit of 0 held the loop on noise. `memory_stall_pct: 0` restores that. Neither can stop the loop.
+Leftover detection reads `/proc`, so it sees nothing off Linux; the busy-host check reads the load from the OS, the memory stall from Linux's pressure file when the kernel has one, and usable free space on both `run_dir` and `/tmp` against `preflight.min_free_gb` (default 1 GiB; 0 disables), and a host it cannot read is not busy. The memory stall is the kernel's `some avg60`, and it holds a session only above `preflight.memory_stall_pct` (default 5, % of the last minute): with swap full the kernel stalls tasks by fractions of a percent all the time, and in the journals measured here every memory wait began at 0.01-1.41%, so a limit of 0 held the loop on noise. `memory_stall_pct: 0` restores that. Neither can stop the loop.
+
+### Composition (`extends:` and `rules_files:`)
+
+- **`extends:`** accepts one file path or a list of paths (relative to the declaring file, or `~/` expanded to `$HOME`) merged underneath the repository's `autopilot.yaml`. Maps (`harnesses`, `env`, `limits`) merge per key with the child winning; `preflight` lists (`leftover`, `wrappers`, `reap_ignore`) and `rules` concatenate base-then-child; `on:` handlers place child handlers **before** base handlers per event so repo decision overrides win first-match while inherited side-effect hooks still fan out. Cycles and missing base files are refused on load.
+- **`rules_files:`** accepts one or more paths whose contents are re-read at every iteration and prepended to `rules:`, keeping long standing-rule prose in readable diffable Markdown files instead of single-line YAML strings.
 
 `limits.probe: cam` makes a Claude usage-limit wait end the first minute `cam status --json` shows the live account usable, instead of sleeping to the agent's reset time. It applies to Claude sessions only and, with it, a weekly limit is waited out instead of halting the loop. When `cam` is missing, fails or prints something the probe does not know, that wait runs to the reset time and the journal says why, once per wait, in a `limit_probe_unknown` event.
 
@@ -147,11 +160,11 @@ on:
         - <action>
 ```
 
-For an event, the **first handler whose `when` holds** runs. A `needs_answer` handler whose rule finds no option for some question does not apply, and the next handler is tried.
+For an event, decision handlers (`answer`, `reply`, `yield`) use **first-match** (at most one handler answers an ask or yields; a `needs_answer` handler whose rule finds no option falls through to the next handler), while side-effect handlers (`run`, `check`, `use`, `stop`) **fan out** so all matching handlers run in order (letting shared `extends:` hooks compose with repo-specific hooks).
 
 ### `when`
 
-A field is any field `autopilot events` lists for that event, plus `type` and `at`. A path is dotted and runs through lists: `questions.header` is the header of every question the event carries, and the test passes if any does.
+A field is any field `autopilot events` lists for that event, plus `type` and `at`. A path is dotted and runs through lists: `questions.header` is the header of every question the event carries, and the test passes if any does. Boolean combinators `not: { ... }` (negates a condition object) and `any: [ { ... }, ... ]` (passes if any branch holds) can be nested arbitrarily and still validate every field name statically.
 
 | Form | Meaning |
 | --- | --- |
@@ -161,6 +174,8 @@ A field is any field `autopilot events` lists for that event, plus `type` and `a
 | `waitedMs: { gte: 600000 }`, `{ lte: n }` | number comparison |
 | `reason: { contains: "limit" }` | substring |
 | `wakeAt: { exists: true }` | present and not null (`false`: absent) |
+| `not: { head: "0000000" }` | logical negation of all conditions inside |
+| `any: [{ why: no_commit }, { why: dirty_tree }]` | logical OR across condition branches |
 
 ### Actions
 
@@ -170,15 +185,15 @@ A field is any field `autopilot events` lists for that event, plus `type` and `a
 | `answer: first` | `needs_answer` | answers each question with its first option |
 | `answer: { choose: "^arm64" }` | `needs_answer` | answers each question with the first option whose label matches |
 | `reply: "text {{why}}"` | `needs_reply` | sends the text as the reply |
-| `run: ["cmd", "arg {{field}}"]` | any | runs the command without a shell; `{{field}}` is filled from the event |
+| `run: ["cmd", "arg {{field}}"]` | any | runs the command without a shell; `{{field}}` (and `{{outputs.<key>}}` from earlier actions) is filled |
 | `run: "shell text"` | any | runs under `sh -c`; no `{{field}}` allowed, see below |
-| `run: { command: [...], timeout_seconds: 5 }` | any | the same, with its own timeout (default 60) |
-| `check: { command: [...], timeout_seconds: 1800 }` | any | runs a command as `run` does (any of its three forms), read like grep's exit: 0 passes, 1 means findings, journaled as `workflow_check_failed` with the end of what it printed (2,000 characters) to wake the orchestrator; any other exit, a missing program or the timeout is a `workflow_error` |
+| `run: { command: [...], timeout_seconds: 5, cwd: "scripts", env: { K: "V" }, retry: { attempts: 3, delay_seconds: 5 } }` | any | object form with optional timeout (default 60), working directory, per-action env overrides, and retry policy |
+| `check: { command: [...], timeout_seconds: 1800, cwd, env, retry }` | any | runs a command as `run` does (any of its three forms), read like grep's exit: 0 passes, 1 means findings, journaled as `workflow_check_failed` with the end of what it printed (2,000 characters) to wake the orchestrator; any other exit, a missing program or the timeout is a `workflow_error` |
 | `use: { harness: devin, model: ..., effort: ... }` | any | the next session runs on that harness (what `autopilot use` does); a model or effort left out comes from the workflow's `harnesses` |
 | `stop: true` | any | finish after the current iteration and exit (what `autopilot stop` does) |
 | `yield: "reason {{wakeAt}}"` | `rate_limited` | end the iteration now instead of waiting out the limit; its work stays in the tree, and the next session starts on the agent `use` chose |
 
-A command runs in the repository with the event as JSON on stdin and in `AUTOPILOT_EVENT`, and `AUTOPILOT_EVENT_TYPE`, `AUTOPILOT_REPO`, `AUTOPILOT_RUN_DIR` beside it. It never blocks the loop and is killed at its timeout. A shell text takes no `{{field}}` because fields such as `lastMessage` and `command` are written by the agent: filling them into a shell would run what the agent wrote. Use the argument-list form, or read `AUTOPILOT_EVENT`.
+A command runs in the repository (or `cwd`, resolved relative to the repository) with top-level `env:` merged under per-action `env:`, the event as JSON on stdin and in `AUTOPILOT_EVENT`, plus `AUTOPILOT_EVENT_TYPE`, `AUTOPILOT_REPO`, `AUTOPILOT_RUN_DIR`, `AUTOPILOT_ROW`, `AUTOPILOT_ITERATION`, `AUTOPILOT_START_HEAD`, `AUTOPILOT_HEAD`, and per-step file-command paths `AUTOPILOT_ENV` and `AUTOPILOT_OUTPUT` (supporting `KEY=VALUE` and `KEY<<DELIM` heredocs to pass env vars and `{{outputs.<key>}}` safely between sequential `do:` actions, blocking `NODE_OPTIONS`/`LD_PRELOAD`/`LD_LIBRARY_PATH`/`DYLD_INSERT_LIBRARIES`). It never blocks the loop, caps captured output in memory, unblocks cleanly if a background descendant keeps stdout/stderr open after exit, and escalates `SIGTERM` → grace → `SIGKILL` to its whole process group on timeout. A shell text takes no `{{field}}` because fields such as `lastMessage` and `command` are written by the agent: filling them into a shell would run what the agent wrote. Use the argument-list form, or read `AUTOPILOT_EVENT`.
 
 A check's findings go to the orchestrator, never to the agent: a model reviewer's findings include ones that are wrong or already settled, and a reply sent unread could start hours of work on them (docs/rationale.md). The orchestrator judges each and turns only what it reproduced into work. A check that has more to say than a summary writes a report under `$AUTOPILOT_RUN_DIR` and prints its path last.
 

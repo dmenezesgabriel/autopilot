@@ -1,6 +1,6 @@
 import type { LoopEvent } from "./event-registry.ts";
 import { readdir, readFile, readlink, statfs } from "node:fs/promises";
-import { cpus, loadavg } from "node:os";
+import { cpus, loadavg, tmpdir } from "node:os";
 import type { Clock } from "./clock.ts";
 import { hintFor, isWrapper, type WrapperRule } from "./process-wrapper.ts";
 import type { LeftoverRule } from "./workflow.ts";
@@ -13,6 +13,8 @@ export type HostReadings = {
   memoryStallAvg60: number;
   /** Bytes available to unprivileged processes on the run directory's filesystem; null when unreadable. */
   freeBytes?: number | null;
+  /** Bytes available on the system temp directory (`/tmp`, often RAM tmpfs); null when unreadable. */
+  tmpFreeBytes?: number | null;
 };
 export type ProcEntry = { pid: number; cwd: string; cmdline: string };
 
@@ -56,6 +58,15 @@ function hostBusyBlocker(readings: HostReadings, memoryStallPct: number, minFree
       };
     }
   }
+  if (minFreeGb > 0 && readings.tmpFreeBytes !== undefined && readings.tmpFreeBytes !== null) {
+    const tmpFreeGb = readings.tmpFreeBytes / GIB;
+    if (tmpFreeGb < minFreeGb) {
+      return {
+        kind: "host_tmp_disk",
+        reason: `only ${tmpFreeGb.toFixed(2)} GiB free on /tmp (limit ${minFreeGb} GiB)`,
+      };
+    }
+  }
   return null;
 }
 
@@ -93,12 +104,14 @@ function isLeftover(cmdline: string, policy: LeftoverPolicy): boolean {
  * loop cannot read must not stop it, and `preflight.host_check: false` turns the whole check off.
  */
 export async function readHostReadings(diskPath: string = process.cwd()): Promise<HostReadings> {
-  const [pressure, fs] = await Promise.all([
+  const [pressure, fs, tmpFs] = await Promise.all([
     readFile("/proc/pressure/memory", "utf8").catch(() => null),
     statfs(diskPath).catch(() => null),
+    statfs(tmpdir()).catch(() => null),
   ]);
   const freeBytes = fs === null ? null : fs.bavail * fs.bsize;
-  return { load1: loadavg()[0] ?? 0, cores: cpus().length, memoryStallAvg60: memoryStallOf(pressure), freeBytes };
+  const tmpFreeBytes = tmpFs === null ? null : tmpFs.bavail * tmpFs.bsize;
+  return { load1: loadavg()[0] ?? 0, cores: cpus().length, memoryStallAvg60: memoryStallOf(pressure), freeBytes, tmpFreeBytes };
 }
 
 /** The `some avg60` figure of a pressure file's text; null (no such file) and unreadable text are 0. */

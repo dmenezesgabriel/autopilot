@@ -25,6 +25,8 @@ export type LoopContext = {
   git: GitCli;
   mailbox: Mailbox;
   emit(event: LoopEvent): Promise<void>;
+  /** Registers an active-session teardown callback so SIGTERM/SIGINT stops and reaps the live session cleanly. */
+  setActiveCleanup?(fn: (() => Promise<void>) | null): void;
 };
 
 export function promptFileOf(context: LoopContext): string {

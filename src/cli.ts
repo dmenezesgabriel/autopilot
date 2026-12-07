@@ -1,7 +1,7 @@
 import { isCtlCommand, runCtl } from "./ctl.ts";
 import { isEntryPoint } from "./entry-point.ts";
 import { main as runLoop } from "./run.ts";
-import { events, guide, init, pending, readVersion, simulateCommand, validate, waitCommand, watch } from "./workflow-commands.ts";
+import { doctorCommand, events, guide, init, pending, readVersion, simulateCommand, validate, waitCommand, watch } from "./workflow-commands.ts";
 import { messageOf } from "./error-message.ts";
 
 const USAGE = `autopilot: drives an ACP coding agent through a repository's backlog, one session per commit.
@@ -13,6 +13,7 @@ usage: autopilot <command> [--repo <dir>] ...
   init               write a starter autopilot.yaml
   guide              how to orchestrate this loop: the commands, the events and what to do
   validate           read autopilot.yaml and say what it does
+  doctor [--json]    run preflight diagnostics (workflow, git, harness, disk + /tmp, gitignore, backlog, lock)
   events [--json]    every event a workflow can name, with its fields
   simulate           replay the journal through the workflow, running nothing
   status             what runs, what waits, what finished
@@ -45,6 +46,11 @@ export async function cli(argv: string[]): Promise<number> {
   const print = (text: string): number => (console.log(text), 0);
   if (isCtlCommand(command)) return print(await runCtl(argv));
   if (command === "validate") return print(await validate(rest));
+  if (command === "doctor") {
+    const { output, code } = await doctorCommand(rest);
+    console.log(output);
+    return code;
+  }
   if (command === "events") return print(events(rest));
   if (command === "init") return print(await init(rest));
   if (command === "guide") return print(await guide(rest));

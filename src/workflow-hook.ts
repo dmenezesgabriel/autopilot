@@ -15,12 +15,12 @@ export class WorkflowMailboxFiles implements MailboxFiles {
   ) {}
 
   async appendEvent(event: LoopEvent): Promise<void> {
-    const plan = this.engine.plan(event);
-    const answered = plan !== null && WorkflowEngine.answers(plan);
-    await this.inner.appendEvent(answered ? { ...event, handledBy: plan.handler.name } : event);
-    if (plan === null) return;
-    const written = this.engine.start(event, plan);
-    if (answered) await written;
+    const plans = this.engine.plans(event);
+    const answering = plans.find((plan) => WorkflowEngine.answers(plan)) ?? null;
+    await this.inner.appendEvent(answering !== null ? { ...event, handledBy: answering.handler.name } : event);
+    if (plans.length === 0) return;
+    const writes = plans.map((plan) => this.engine.start(event, plan));
+    if (answering !== null) await Promise.all(writes);
   }
 
   readAnswer(id: string): Promise<AnswerFile | null> {

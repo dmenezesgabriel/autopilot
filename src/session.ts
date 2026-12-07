@@ -25,7 +25,7 @@ import { askOrchestratorTool } from "./ask-tool.ts";
 import { McpToolServer } from "./mcp-http-server.ts";
 import { OrderBook, ordersPrompt, type Order } from "./orders.ts";
 import { SessionOrders } from "./session-orders.ts";
-import { newSessionMark, ProcfsSessionProcesses, REAP_TIMING, reapSession, SESSION_MARK } from "./session-reaper.ts";
+import { newSessionMark, ProcfsSessionProcesses, REAP_TIMING, reapSession, SESSION_MARK, STARTUP_REAP_TIMING } from "./session-reaper.ts";
 import { MarkedTurnCensus } from "./turn-census.ts";
 import { compressOldTranscripts } from "./transcript-retention.ts";
 import { executeModeOf } from "./workflow.ts";
@@ -306,6 +306,23 @@ export async function runSession(
   row?: string,
 ): Promise<IterationOutcome> {
   const session = openSession(context, choice);
+  let tornDown = false;
+  const teardown = async (timing = REAP_TIMING): Promise<void> => {
+    if (tornDown) return;
+    tornDown = true;
+    session.watcher.stopAll();
+    await session.spawned.stop();
+    await session.askServer?.stop();
+    await reapSession(session.mark, {
+      processes: new ProcfsSessionProcesses(),
+      clock: systemClock,
+      timing,
+      emit: context.emit,
+      ignore: context.workflow.reapIgnore,
+    });
+    await context.runDir.clearSteer().catch(() => {});
+  };
+  context.setActiveCleanup?.(() => teardown(STARTUP_REAP_TIMING));
   try {
     return await driveSession(context, choice, session, row);
   } catch (error) {
@@ -320,11 +337,8 @@ export async function runSession(
     }
     throw error;
   } finally {
-    session.watcher.stopAll();
-    await session.spawned.stop();
-    await session.askServer?.stop();
-    await reapSession(session.mark, { processes: new ProcfsSessionProcesses(), clock: systemClock, timing: REAP_TIMING, emit: context.emit });
-    await context.runDir.clearSteer().catch(() => {});
+    context.setActiveCleanup?.(null);
+    await teardown(REAP_TIMING);
     await compressOldTranscripts(context.runDir.path).catch(() => {});
   }
 }

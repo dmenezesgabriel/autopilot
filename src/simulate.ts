@@ -43,12 +43,14 @@ export function simulate(events: LoopEvent[], workflow: Workflow): Simulation {
   let wakeUps = 0;
   let answeredByWorkflow = 0;
   for (const event of events) {
-    const plan = engine.plan(event);
+    const plans = engine.plans(event);
     const wakes = (workflow.wake as readonly string[]).includes(event.type);
-    const answered = plan !== null && WorkflowEngine.answers(plan);
+    const answered = plans.some((plan) => WorkflowEngine.answers(plan));
     if (wakes) wakeUps += 1;
     if (wakes && answered) answeredByWorkflow += 1;
-    if (plan !== null) recordPlan(tallies, asks, plan, String(event["id"]), answered);
+    for (const plan of plans) {
+      recordPlan(tallies, asks, plan, String(event["id"]), WorkflowEngine.answers(plan));
+    }
     compareWithActual(event, asks, tallies);
   }
   return { events: events.length, wakeUps, answeredByWorkflow, handlers: [...tallies.values()] };

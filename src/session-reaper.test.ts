@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { describe, it } from "node:test";
 import type { LoopEvent } from "./event-registry.ts";
 import {
+  KEEP_ALIVE_ENV,
   newSessionMark,
   ProcfsSessionProcesses,
   REAP_TIMING,
@@ -23,7 +24,9 @@ class FakeSessionProcesses implements SessionProcesses {
   ) {}
 
   async marked(prefix: string): Promise<MarkedProcess[]> {
-    return this.live.filter((process) => process.mark.startsWith(prefix)).map(({ pid, argv }) => ({ pid, argv }));
+    return this.live
+      .filter((process) => process.mark.startsWith(prefix))
+      .map(({ pid, argv, keepAlive }) => ({ pid, argv, ...(keepAlive === undefined ? {} : { keepAlive }) }));
   }
 
   signal(pid: number, signal: "SIGTERM" | "SIGKILL"): void {
@@ -92,9 +95,42 @@ describe("reapSession", () => {
 
     assert.deepEqual(processes.signals, [[7, "SIGTERM"]]);
   });
+
+  it("spares processes matching ignore rules or carrying AUTOPILOT_KEEP_ALIVE while still reaping real leaks", async () => {
+    const processes = new FakeSessionProcesses([
+      { pid: 10, argv: ["adb", "-L", "tcp:5037", "fork-server", "server"], mark: "/r#a" },
+      { pid: 11, argv: ["shared-daemon", "--port", "9000"], mark: "/r#a", keepAlive: true },
+      { pid: 12, argv: ["node", "boot-server.mjs"], mark: "/r#a" },
+    ]);
+    const events: LoopEvent[] = [];
+
+    await reapSession("/r#a", {
+      ...depsOf(processes, new FakeClock(), events),
+      timing: { ...REAP_TIMING, graceMs: 0 },
+      ignore: [{ match: /\badb\b/, alsoMatch: /fork-server/ }],
+    });
+
+    assert.deepEqual(processes.signals, [[12, "SIGTERM"]]);
+    assert.deepEqual(events, [{ type: "session_leftovers_stopped", processes: ["12 node boot-server.mjs"], killed: [] }]);
+  });
 });
 
 describe("ProcfsSessionProcesses", () => {
+  it("marks keepAlive on a real process whose environment sets AUTOPILOT_KEEP_ALIVE=1", { skip: process.platform !== "linux" }, async () => {
+    const mark = newSessionMark("/test-keep/.run");
+    const child = spawn("sleep", ["60"], {
+      env: { ...process.env, [SESSION_MARK]: mark, [KEEP_ALIVE_ENV]: "1" },
+    });
+    const table = new ProcfsSessionProcesses();
+    try {
+      const found = await table.marked(mark);
+      assert.equal(found.length, 1);
+      assert.equal(found[0]?.pid, child.pid);
+      assert.equal(found[0]?.keepAlive, true);
+    } finally {
+      child.kill("SIGKILL");
+    }
+  });
   it("finds a detached process by its inherited mark after its parent is gone, and ends it", { skip: process.platform !== "linux" }, async () => {
     const mark = newSessionMark("/test/.run");
     // The shell detaches a sleeper and exits at once, as an agent's `nohup ... &` does.

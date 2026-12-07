@@ -61,6 +61,36 @@ describe("handlers", () => {
     assert.deepEqual(handler?.actions[1], { kind: "check", command: ["./review.sh", "{{head}}"], timeoutMs: 1_800_000 });
   });
 
+  it("reads optional env, cwd, retry, outputs placeholders, and not/any combinators on handlers", () => {
+    const [handler] = handlers(`
+  iteration_done:
+    - name: review-with-opts
+      when:
+        not: { head: "0000000" }
+      do:
+        - run:
+            command: ["./prep.sh", "{{head}}"]
+            cwd: scripts
+            env: { MODEL: "fast" }
+            retry: { attempts: 3, delay_seconds: 2 }
+        - check: ["./review.sh", "{{outputs.report_path}}"]
+`);
+
+    assert.deepEqual(handler?.actions[0], {
+      kind: "run",
+      command: ["./prep.sh", "{{head}}"],
+      timeoutMs: 60_000,
+      cwd: "scripts",
+      env: { MODEL: "fast" },
+      retry: { attempts: 3, delayMs: 2_000 },
+    });
+    assert.deepEqual(handler?.actions[1], {
+      kind: "check",
+      command: ["./review.sh", "{{outputs.report_path}}"],
+      timeoutMs: 60_000,
+    });
+  });
+
   it("reads the three ways to answer", () => {
     const [recommended, first, chosen] = handlers(`
   needs_answer:

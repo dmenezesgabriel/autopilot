@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { captureFirstLine, checkCommand, runCommand } from "./command-runner.ts";
+import { captureFirstLine, checkCommand, parseFileCommands, runCommand } from "./command-runner.ts";
 
 let dir = "";
 beforeEach(async () => {
@@ -139,5 +140,68 @@ describe("checkCommand", () => {
     await assert.rejects(() => checkCommand(exiting(2, "usage"), EVENT, 10_000, context()), /ended with exit 2/);
     await assert.rejects(() => checkCommand(["definitely-not-a-program-xyz"], EVENT, 10_000, context()), /could not start/);
     await assert.rejects(() => checkCommand("sleep 10", EVENT, 300, context()), /timed out after 0\.3s/);
+  });
+});
+
+describe("hardened command runner (SIGTERM grace, leaked-FD guard, bounded capture, file commands)", () => {
+  it("sends SIGTERM before SIGKILL on timeout so cleanup traps can remove temp artifacts", async () => {
+    const marker = join(dir, "temp-clone.marker");
+    const cmd = `touch "${marker}"; trap 'rm -f "${marker}"; exit 143' TERM; sleep 10 & wait $!`;
+
+    await assert.rejects(
+      () => runCommand(cmd, EVENT, 400, { ...context(), killGraceMs: 1_000 }),
+      /timed out after 0\.4s and was killed/,
+    );
+    assert.equal(existsSync(marker), false, "SIGTERM trap should have cleaned up temp artifact before SIGKILL");
+  });
+
+  it("unblocks after fdGraceMs when a child exits 0 but a background descendant keeps stdout open", async () => {
+    const started = Date.now();
+    await runCommand("(sleep 10 &) ; echo done ; exit 0", EVENT, 5_000, { ...context(), fdGraceMs: 250 });
+
+    assert.ok(Date.now() - started < 2_500, `leaked-FD hook should not hang until 5s timeout (took ${Date.now() - started}ms)`);
+  });
+
+  it("caps retained stdout/stderr while still preserving findings tail and captureFirstLine head", async () => {
+    const findings = await checkCommand(
+      [process.execPath, "-e", 'process.stdout.write("a".repeat(256 * 1024) + "TAIL_OK"); process.exitCode = 1'],
+      EVENT,
+      10_000,
+      context(),
+    );
+    assert.ok(findings?.endsWith("TAIL_OK"));
+    assert.equal(findings?.length, 2_000);
+
+    const first = await captureFirstLine(
+      [process.execPath, "-e", 'process.stdout.write("ROW-1\\n" + "b".repeat(256 * 1024))'],
+      dir,
+      10_000,
+    );
+    assert.equal(first, "ROW-1");
+  });
+
+  it("reads AUTOPILOT_ENV and AUTOPILOT_OUTPUT file commands (including heredocs) and blocks dangerous env injection", async () => {
+    const parsed = parseFileCommands(
+      [
+        "FOO=bar",
+        "NODE_OPTIONS=--require=/tmp/evil.js",
+        "LD_PRELOAD=/tmp/evil.so",
+        "MSG<<EOF",
+        "line 1",
+        "line 2",
+        "EOF",
+      ].join("\n"),
+      true,
+    );
+    assert.deepEqual(parsed, { FOO: "bar", MSG: "line 1\nline 2" });
+
+    const sideEffects = await runCommand(
+      'echo "NEXT_ENV=hello" >> "$AUTOPILOT_ENV"; printf "SUMMARY<<END\\nmulti\\nline\\nEND\\n" >> "$AUTOPILOT_OUTPUT"',
+      { ...EVENT, row: "R-7" },
+      10_000,
+      { ...context(), env: { EXTRA_FLAG: "yes" } },
+    );
+    assert.deepEqual(sideEffects.env, { NEXT_ENV: "hello" });
+    assert.deepEqual(sideEffects.outputs, { SUMMARY: "multi\nline" });
   });
 });

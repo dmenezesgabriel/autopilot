@@ -15,6 +15,8 @@ import { readWaitCursor, nextWantedLine, writeWaitCursor } from "./wait.ts";
 import { followLines, shouldWake, sizeOf } from "./watch.ts";
 import { DEFAULT_WORKFLOW_FILE, executeModeOf, loadWorkflow, type Workflow } from "./workflow.ts";
 import { summarizeJournal } from "./journal-summary.ts";
+import { formatDoctorReport, runDoctor } from "./doctor.ts";
+import { splitRunDir } from "./ctl.ts";
 
 type Located = { repoRoot: string; workflowPath: string; workflowFlag: string | null; rest: string[] };
 
@@ -33,6 +35,15 @@ export async function validate(args: string[]): Promise<string> {
   const warning = await runDirWarning(repoRoot, workflow.runDir);
   const next = await describeNextSession(runDirOf(repoRoot, workflow), workflow);
   return [`${workflowPath}: ok (schema version ${workflow.schemaVersion})`, ...describeWorkflow(workflow), ...next.map((line) => `  ${line.trimStart()}`), ...(warning === null ? [] : [warning])].join("\n");
+}
+
+/** `autopilot doctor`: runs ordered preflight diagnostics for a repository and returns text + exit code. */
+export async function doctorCommand(args: string[]): Promise<{ output: string; code: number }> {
+  const { runDir: runDirFlag, rest: withoutRunDir } = splitRunDir(args);
+  const { repoRoot, workflowFlag, rest } = locate(withoutRunDir);
+  const report = await runDoctor(repoRoot, workflowFlag, runDirFlag);
+  const output = rest.includes("--json") ? JSON.stringify(report, null, 2) : formatDoctorReport(report);
+  return { output, code: report.ok ? 0 : 1 };
 }
 
 /**

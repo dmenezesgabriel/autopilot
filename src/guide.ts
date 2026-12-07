@@ -91,6 +91,7 @@ function steps(repo: string): string[] {
     `     autopilot use <harness> [--model <id>] [--effort <value>]   the next session's agent; \`use --reset\` undoes`,
     `     autopilot decisions --repo ${repo} [--query "<terms>"] [--row <id>]   search past operator answers, replies, and --why rationales before re-deciding`,
     `     autopilot report --repo ${repo} [--since 48h|7d] [--by model|row]   scored run health, per-model/row breakdown, and drift alerts`,
+    `     autopilot doctor --repo ${repo}    preflight diagnostics (workflow, git, harness, disk + /tmp, gitignore, backlog, lock)`,
   ];
 }
 

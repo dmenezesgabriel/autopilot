@@ -40,4 +40,27 @@ describe("journalSignals", () => {
 
     assert.deepEqual(log, ["emit loop_signalled SIGTERM", "release", "exit 0"]);
   });
+
+  it("runs graceful cleanup before releasing locks, caps hung cleanup, and force-exits on a second signal", async () => {
+    const { handlers, log, deps } = harness();
+    deps.cleanup = async () => {
+      log.push("cleanup");
+    };
+    journalSignals(deps);
+
+    handlers.get("SIGTERM")?.();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(log, ["emit loop_signalled SIGTERM", "cleanup", "release", "exit 0"]);
+
+    // Second harness: cleanup hangs, bounded by cleanupTimeoutMs; second signal force-exits immediately.
+    const h2 = harness();
+    h2.deps.cleanup = () => new Promise<void>(() => {});
+    h2.deps.cleanupTimeoutMs = 5_000;
+    journalSignals(h2.deps);
+
+    h2.handlers.get("SIGINT")?.();
+    await new Promise((resolve) => setImmediate(resolve));
+    h2.handlers.get("SIGINT")?.();
+    assert.equal(h2.log.at(-1), "exit 130");
+  });
 });
