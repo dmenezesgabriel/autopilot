@@ -1,7 +1,7 @@
 import { isCtlCommand, runCtl } from "./ctl.ts";
 import { isEntryPoint } from "./entry-point.ts";
 import { main as runLoop } from "./run.ts";
-import { doctorCommand, events, guide, init, pending, readVersion, simulateCommand, validate, waitCommand, watch } from "./workflow-commands.ts";
+import { doctorCommand, events, guide, init, pending, psCommand, readVersion, simulateCommand, validate, waitCommand, watch } from "./workflow-commands.ts";
 import { messageOf } from "./error-message.ts";
 
 const USAGE = `autopilot: drives an ACP coding agent through a repository's backlog, one session per commit.
@@ -16,6 +16,7 @@ usage: autopilot <command> [--repo <dir>] ...
   doctor [--json]    run preflight diagnostics (workflow, git, harness, disk + /tmp, gitignore, backlog, lock)
   events [--json]    every event a workflow can name, with its fields
   simulate           replay the journal through the workflow, running nothing
+  ps [--all] [--json] list active workers across directories (model, effort, context, live activity)
   status             what runs, what waits, what finished
   pending            the questions and replies still waiting, as JSON
   watch              print, as JSON lines, the events an orchestrator must act on
@@ -55,6 +56,7 @@ export async function cli(argv: string[]): Promise<number> {
   if (command === "init") return print(await init(rest));
   if (command === "guide") return print(await guide(rest));
   if (command === "simulate") return print(await simulateCommand(rest));
+  if (command === "ps") return print(await psCommand(rest));
   if (command === "pending") return print(await pending(rest));
   if (command === "--version" || command === "-v") return print(await readVersion());
   if (command === "" || command === "--help" || command === "-h" || command === "help") return print(USAGE);

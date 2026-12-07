@@ -16,7 +16,9 @@ import { followLines, shouldWake, sizeOf } from "./watch.ts";
 import { DEFAULT_WORKFLOW_FILE, executeModeOf, loadWorkflow, type Workflow } from "./workflow.ts";
 import { summarizeJournal } from "./journal-summary.ts";
 import { formatDoctorReport, runDoctor } from "./doctor.ts";
+import { formatPs, listWorkers } from "./ps.ts";
 import { splitRunDir } from "./ctl.ts";
+import { splitFlag } from "./flags.ts";
 
 type Located = { repoRoot: string; workflowPath: string; workflowFlag: string | null; rest: string[] };
 
@@ -44,6 +46,20 @@ export async function doctorCommand(args: string[]): Promise<{ output: string; c
   const report = await runDoctor(repoRoot, workflowFlag, runDirFlag);
   const output = rest.includes("--json") ? JSON.stringify(report, null, 2) : formatDoctorReport(report);
   return { output, code: report.ok ? 0 : 1 };
+}
+
+/** `autopilot ps`: fleet-wide live view of active (and with `--all`, stopped systemd) autopilot workers. */
+export async function psCommand(args: string[]): Promise<string> {
+  const { value: repoFlag, rest: afterRepo } = splitFlag(args, "--repo", "a repository directory");
+  const all = afterRepo.includes("--all") || afterRepo.includes("-a");
+  const json = afterRepo.includes("--json");
+  const stray = afterRepo.filter((flag) => flag !== "--all" && flag !== "-a" && flag !== "--json");
+  if (stray.length > 0) throw new Error(`ps: unknown argument ${JSON.stringify(stray[0])}`);
+  const workers = await listWorkers({
+    all,
+    ...(repoFlag === null ? {} : { repo: resolve(process.cwd(), repoFlag) }),
+  });
+  return json ? JSON.stringify(workers, null, 2) : formatPs(workers, { all });
 }
 
 /**
