@@ -17,7 +17,7 @@ describe("renderUnit", () => {
       unit,
       /^ExecStart=\/home\/u\/\.nvm\/versions\/node\/v24\/bin\/node \/home\/u\/repos\/autopilot\/dist\/cli\.js run --repo \/home\/u\/repos\/app --agent devin$/m,
     );
-    assert.match(unit, /^Environment=PATH=\/home\/u\/\.nvm\/versions\/node\/v24\/bin:\/home\/u\/\.local\/bin:/m);
+    assert.match(unit, /^Environment=PATH=\/home\/u\/\.nvm\/versions\/node\/v24\/bin:\/home\/u\/\.local\/bin:\/home\/u\/\.opencode\/bin:/m);
   });
 
   it("restarts a crash or a kill but never the loop's own circuit-breaker halt", () => {

@@ -16,4 +16,21 @@ describe("spawnAcpAgent environment", () => {
 
     assert.equal(line, "yes:string");
   });
+
+  it("captures ENOENT spawn failure cleanly without an unhandled error event and closes the channel", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "spawn-missing-"));
+    try {
+      const spawned = spawnAcpAgent(dir, join(dir, "t.jsonl"), "definitely-missing-agent-xyz", ["acp"]);
+      let closed = false;
+      const onClosed = new Promise<void>((resolve) => spawned.channel.onClose(() => { closed = true; resolve(); }));
+      spawned.channel.send('{"jsonrpc":"2.0","id":1,"method":"initialize"}');
+      await onClosed;
+      await spawned.stop();
+
+      assert.equal(closed, true);
+      assert.match(spawned.spawnError()?.message ?? "", /ENOENT/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

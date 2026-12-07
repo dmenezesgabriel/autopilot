@@ -53,9 +53,16 @@ export function renderUnit(input: UnitInput): string {
   ].join("\n");
 }
 
-/** The node that runs the loop also holds the agents installed beside it (`claude-agent-acp`); the user's own bin holds tools such as `cam` and `devin`. */
+/** The node that runs the loop holds `claude-agent-acp`; `~/.local/bin` holds `cam`, `devin`, `agy`; `~/.opencode/bin` holds `opencode`. */
 function pathFor(input: UnitInput): string {
-  return [dirname(input.command[0] as string), join(input.home, ".local/bin"), "/usr/local/bin", "/usr/bin", "/bin"].join(":");
+  return [
+    dirname(input.command[0] as string),
+    join(input.home, ".local/bin"),
+    join(input.home, ".opencode/bin"),
+    "/usr/local/bin",
+    "/usr/bin",
+    "/bin",
+  ].join(":");
 }
 
 function quote(word: string): string {

@@ -9,6 +9,8 @@ export type SpawnedAgent = {
   channel: LineChannel;
   /** The agent process's pid; undefined when spawn failed before a process existed. */
   pid: number | undefined;
+  /** The spawn error (e.g. ENOENT) if the child could not be started, else null. */
+  spawnError(): Error | null;
   stop(): Promise<void>;
 };
 
@@ -38,11 +40,17 @@ export function spawnAcpAgent(
     env: { ...process.env, ...launchEnv },
     stdio: ["pipe", "pipe", "ignore"],
   });
-  const closed = new Promise<void>((resolve) =>
-    child.once("close", () => resolve()),
-  );
+  let spawnErr: Error | null = null;
+  const closed = new Promise<void>((resolve) => {
+    child.once("close", () => resolve());
+    child.once("error", (error) => {
+      spawnErr = error;
+      resolve();
+    });
+  });
+  child.stdin.on("error", () => undefined);
   const channel = recordedChannel(child, closed, transcriptRecorder(transcriptPath));
-  return { channel, pid: child.pid, stop: () => stopChild(child, closed) };
+  return { channel, pid: child.pid, spawnError: () => spawnErr, stop: () => stopChild(child, closed) };
 }
 
 type Direction = "in" | "out";
@@ -85,7 +93,7 @@ async function stopChild(
   child: ReturnType<typeof spawn>,
   closed: Promise<void>,
 ): Promise<void> {
-  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
   child.kill("SIGTERM");
   const timer = setTimeout(() => child.kill("SIGKILL"), KILL_AFTER_MS);
   await closed;

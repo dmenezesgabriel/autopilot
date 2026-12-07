@@ -326,6 +326,13 @@ export async function runSession(
   try {
     return await driveSession(context, choice, session, row);
   } catch (error) {
+    const spawnErr = session.spawned.spawnError();
+    if (spawnErr !== null) {
+      return {
+        kind: "halted",
+        reason: `session setup failed: could not start ${choice.command}: ${spawnErr.message}`,
+      };
+    }
     if (error instanceof RpcError) {
       return {
         kind: "halted",
