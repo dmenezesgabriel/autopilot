@@ -9,6 +9,11 @@ export type TurnProcess = {
   ppid: number | null;
   command: string;
   startedThisTurn: boolean;
+  /**
+   * Not running when the session's first turn began: started by one of its turns, this one or an earlier one.
+   * A job outlives the turn that started it (replies r91 and r92 in one repository, 2026-12-10), and is still the session's work.
+   */
+  startedThisSession: boolean;
   /** True when the agent process is an ancestor; false for the agent itself or a reparented daemon. */
   descendant: boolean;
 };
@@ -19,13 +24,21 @@ export interface TurnCensus {
   end(): Promise<TurnProcess[]>;
 }
 
-/** Processes the turn itself started under the agent's own tree, excluding any long-lived harness helper. */
+/**
+ * The work the session left running under the agent's own tree: processes any of its turns started, excluding
+ * a long-lived harness helper. Not only this turn's, because a job started in an earlier turn that is still
+ * running is work the agent walked away from all the same.
+ *
+ * @example
+ * startedDescendants([{ pid: 12, ppid: 10, command: "jobq gradlew", startedThisTurn: false, startedThisSession: true, descendant: true }]);
+ * // => that job
+ */
 export function startedDescendants(
   processes: readonly TurnProcess[],
   ignore?: RegExp | null,
 ): TurnProcess[] {
   return processes.filter(
-    (entry) => entry.startedThisTurn && entry.descendant && !(ignore?.test(entry.command) ?? false),
+    (entry) => entry.startedThisSession && entry.descendant && !(ignore?.test(entry.command) ?? false),
   );
 }
 
@@ -41,6 +54,8 @@ export function startedDescendants(
  */
 export class MarkedTurnCensus implements TurnCensus {
   private before = new Set<number>();
+  /** What ran when the session's first turn began: the agent and the helpers it starts with the session. */
+  private sessionBaseline: ReadonlySet<number> | null = null;
 
   constructor(
     private readonly processes: MarkedProcessSource,
@@ -51,6 +66,7 @@ export class MarkedTurnCensus implements TurnCensus {
   async begin(): Promise<void> {
     const live = await this.processes.marked(this.mark);
     this.before = new Set(live.map((entry) => entry.pid));
+    this.sessionBaseline ??= this.before;
   }
 
   async end(): Promise<TurnProcess[]> {
@@ -61,6 +77,7 @@ export class MarkedTurnCensus implements TurnCensus {
       ppid: ppid ?? null,
       command: commandLineOf(argv),
       startedThisTurn: !this.before.has(pid),
+      startedThisSession: !(this.sessionBaseline?.has(pid) ?? false),
       descendant: isDescendant(pid, this.agentPid, parents),
     }));
   }

@@ -26,11 +26,36 @@ describe("MarkedTurnCensus", () => {
     );
 
     assert.deepEqual(await census.end(), [
-      { pid: 10, ppid: 1, command: "opencode acp", startedThisTurn: false, descendant: false },
-      { pid: 11, ppid: 10, command: "zsh -c queue make check", startedThisTurn: true, descendant: true },
-      { pid: 12, ppid: 11, command: "queue make check", startedThisTurn: true, descendant: true },
-      { pid: 13, ppid: 1, command: "adb fork-server", startedThisTurn: true, descendant: false },
+      { pid: 10, ppid: 1, command: "opencode acp", startedThisTurn: false, startedThisSession: false, descendant: false },
+      { pid: 11, ppid: 10, command: "zsh -c queue make check", startedThisTurn: true, startedThisSession: true, descendant: true },
+      { pid: 12, ppid: 11, command: "queue make check", startedThisTurn: true, startedThisSession: true, descendant: true },
+      { pid: 13, ppid: 1, command: "adb fork-server", startedThisTurn: true, startedThisSession: true, descendant: false },
     ]);
+  });
+
+  // one repository's replies r91 and r92 (2026-12-10): a build started in one turn was still running when the next turn ended,
+  // and counted as already running, so the loop woke the orchestrator instead of waiting for it.
+  it("counts a job an earlier turn of the session started as the session's own, and a helper running before the first turn as not", async () => {
+    const table = new FakeMarkedProcesses([
+      { pid: 10, ppid: 1, argv: ["opencode", "acp"], mark: "run#a" },
+      { pid: 11, ppid: 10, argv: ["opencode", "serve"], mark: "run#a" },
+    ]);
+    const census = new MarkedTurnCensus(table, "run#a", 10);
+    await census.begin();
+    table.live.push({ pid: 12, ppid: 10, argv: ["jobq", "gradlew", "assembleDebug"], mark: "run#a" });
+    await census.end();
+    await census.begin();
+
+    const second = await census.end();
+
+    assert.deepEqual(
+      second.map(({ pid, startedThisTurn, startedThisSession }) => ({ pid, startedThisTurn, startedThisSession })),
+      [
+        { pid: 10, startedThisTurn: false, startedThisSession: false },
+        { pid: 11, startedThisTurn: false, startedThisSession: false },
+        { pid: 12, startedThisTurn: false, startedThisSession: true },
+      ],
+    );
   });
 
   it("leaves out another session's processes and those that ended during the turn", async () => {
@@ -75,15 +100,21 @@ describe("MarkedTurnCensus", () => {
 describe("startedDescendants", () => {
   it("keeps only processes started this turn under the agent tree, excluding ignored helpers", () => {
     const procs = [
-      { pid: 10, ppid: 1, command: "opencode acp", startedThisTurn: false, descendant: false },
-      { pid: 11, ppid: 10, command: "/cache/opencode-pty daemon --runtime-dir /tmp", startedThisTurn: true, descendant: true },
-      { pid: 12, ppid: 11, command: "timeout 2700 bash gate.sh", startedThisTurn: true, descendant: true },
-      { pid: 13, ppid: 1, command: "adb -L tcp:5037 fork-server", startedThisTurn: true, descendant: false },
-      { pid: 14, ppid: 10, command: "old-helper", startedThisTurn: false, descendant: true },
+      { pid: 10, ppid: 1, command: "opencode acp", startedThisTurn: false, startedThisSession: false, descendant: false },
+      { pid: 11, ppid: 10, command: "/cache/opencode-pty daemon --runtime-dir /tmp", startedThisTurn: true, startedThisSession: true, descendant: true },
+      { pid: 12, ppid: 11, command: "timeout 2700 bash gate.sh", startedThisTurn: true, startedThisSession: true, descendant: true },
+      { pid: 13, ppid: 1, command: "adb -L tcp:5037 fork-server", startedThisTurn: true, startedThisSession: true, descendant: false },
+      { pid: 14, ppid: 10, command: "old-helper", startedThisTurn: false, startedThisSession: false, descendant: true },
     ];
 
     const kept = startedDescendants(procs, /\bopencode-pty\b.*\bdaemon\b/);
 
     assert.deepEqual(kept.map((p) => p.pid), [12]);
+  });
+
+  it("keeps a job an earlier turn of the session started that is still running", () => {
+    const build = { pid: 174253, ppid: 174248, command: "bash jobq scripts/gradlew-jbr :app:assembleDebug", startedThisTurn: false, startedThisSession: true, descendant: true };
+
+    assert.deepEqual(startedDescendants([build]), [build]);
   });
 });

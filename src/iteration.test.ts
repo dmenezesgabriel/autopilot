@@ -690,7 +690,7 @@ describe("runIteration silence watch", () => {
 
 describe("runIteration turn census", () => {
   it("journals, at each turn's end, the session's processes the turn left running", async () => {
-    const job = { pid: 11, ppid: 10, command: "queue make check", startedThisTurn: true, descendant: true };
+    const job = { pid: 11, ppid: 10, command: "queue make check", startedThisTurn: true, startedThisSession: true, descendant: true };
     const { deps, events, census } = build((parts) => [
       () => {
         parts.census.running = [job];
@@ -708,7 +708,7 @@ describe("runIteration turn census", () => {
   });
 
   it("awaits a started descendant job instead of asking for a reply, then prompts the agent once it exits", async () => {
-    const job = { pid: 55, ppid: 10, command: "bash scripts/gate.sh", startedThisTurn: true, descendant: true };
+    const job = { pid: 55, ppid: 10, command: "bash scripts/gate.sh", startedThisTurn: true, startedThisSession: true, descendant: true };
     let polls = 0;
     const { deps, events, askReply, agent, census } = build((parts) => [
       () => {
@@ -743,9 +743,36 @@ describe("runIteration turn census", () => {
     assert.match(agent.promptTexts()[1] ?? "", /background work.*finished/i);
   });
 
+  // one repository's reply r91 (2026-12-10): a queued build started a turn earlier was still running when the agent ended its turn
+  // again without a commit; the loop asked the orchestrator, who replied "block on your own job".
+  it("awaits a job an earlier turn of the session started, instead of asking for a reply", async () => {
+    const build_ = { pid: 174253, ppid: 174248, command: "bash jobq scripts/gradlew-jbr :app:assembleDebug", startedThisTurn: false, startedThisSession: true, descendant: true };
+    const { deps, events, askReply, census } = build((parts) => [
+      () => {
+        parts.ledger.mode = "bypass";
+        parts.census.running = [build_];
+        return "end_turn";
+      },
+      commitsInBypass(parts),
+    ]);
+    const origEnd = census.end.bind(census);
+    let polls = 0;
+    census.end = async () => {
+      polls += 1;
+      if (polls >= 2) census.running = [];
+      return origEnd();
+    };
+
+    const outcome = await runIteration(deps);
+
+    assert.equal(outcome.kind, "done");
+    assert.equal(askReply.calls.length, 0);
+    assert.deepEqual(events.find((e) => e.type === "awaiting_work")?.["running"], ["bash jobq scripts/gradlew-jbr :app:assembleDebug"]);
+  });
+
   it("does not await a reparented daemon or an ignored harness helper daemon", async () => {
-    const daemon = { pid: 66, ppid: 1, command: "adb fork-server", startedThisTurn: true, descendant: false };
-    const helper = { pid: 67, ppid: 10, command: "/cache/opencode-pty daemon", startedThisTurn: true, descendant: true };
+    const daemon = { pid: 66, ppid: 1, command: "adb fork-server", startedThisTurn: true, startedThisSession: true, descendant: false };
+    const helper = { pid: 67, ppid: 10, command: "/cache/opencode-pty daemon", startedThisTurn: true, startedThisSession: true, descendant: true };
     const { deps, events, askReply } = build((parts) => [
       () => {
         parts.ledger.mode = "bypass";
@@ -768,7 +795,7 @@ describe("runIteration turn census", () => {
   });
 
   it("halts when a descendant background job outlives the background ceiling", async () => {
-    const job = { pid: 77, ppid: 10, command: "bash scripts/hung.sh", startedThisTurn: true, descendant: true };
+    const job = { pid: 77, ppid: 10, command: "bash scripts/hung.sh", startedThisTurn: true, startedThisSession: true, descendant: true };
     const { deps, events } = build((parts) => [
       () => {
         parts.ledger.mode = "bypass";
