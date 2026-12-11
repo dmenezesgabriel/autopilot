@@ -31,8 +31,8 @@ import type { LoopEvent } from "./event-registry.ts";
 
 const USAGE = `usage:
   status                       what runs, what waits, what finished, what was decided
-  answer <id> [--why <reason>] <label>...   one label per question of a needs_answer event
-  reply  <id> [--why <reason>] <text>       the free-text reply to a needs_reply event
+  answer <id> [--why <reason>] <label>...   one label per question of a needs_answer event; --why is for the journal, not the worker
+  reply  <id> [--why <reason>] <text>       the free-text reply to a needs_reply event; --why is for the journal, not the worker
   use <harness> [--model <id>] [--effort <value>]  run the next session on that harness (${AGENT_NAMES.join(", ")});
                                       anything not said comes from the workflow; a running session is
                                       never interrupted
@@ -77,7 +77,17 @@ async function giveAnswer(runDir: RunDir, request: AnswerRequest, why: string | 
   const notes = checkAnswer(summary, await livenessOf(runDir), request);
   const text = request.kind === "reply" ? request.values.join(" ") : request.values;
   await runDir.writeAnswer(request.id, text, why);
-  return [`${request.kind === "reply" ? "replied" : "answered"} ${request.id}`, ...notes].join("\n");
+  return [`${request.kind === "reply" ? "replied" : "answered"} ${request.id}`, ...notes, ...whyNote(request, why)].join("\n");
+}
+
+/**
+ * Says where `--why` goes, because orchestrators put the answer's substance there: two rejections whose defects
+ * were only in `--why` reached the workers as a bare label, and each asked again what was wrong (2026-12-08, 2026-12-11).
+ */
+function whyNote(request: AnswerRequest, why: string | undefined): string[] {
+  if (why === undefined) return [];
+  const sent = request.values.map((value) => JSON.stringify(value)).join(", ");
+  return [`note: the worker receives only ${sent}; --why is kept in the journal and never sent to it. To tell the worker why, put it in the ${request.kind === "reply" ? "reply" : "answer"} text itself.`];
 }
 
 async function stop(runDir: RunDir): Promise<string> {

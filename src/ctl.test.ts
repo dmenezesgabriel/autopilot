@@ -201,8 +201,26 @@ describe("operator commands check the loop before they write", () => {
 
     const said = await runCtl(["answer", "q4", "--why", "ADR-1", "yo", "--repo", repo]);
 
-    assert.equal(said, "answered q4");
+    assert.match(said, /^answered q4\n/);
     assert.deepEqual(JSON.parse(await readFile(join(run, "answers/q4.json"), "utf8")), { answer: ["yo"], why: "ADR-1" });
+  });
+
+  // Two rejections whose defects were given only in --why reached the workers as a bare "Reject", and each asked
+  // again what was wrong (2026-12-08, 2026-12-11); 104 of 202 answers carried reasoning the worker never saw.
+  it("says that --why stays in the journal and what the worker receives instead", async () => {
+    await journal({ type: "loop_started" }, { type: "iteration_started", row: "R", head: "a" }, QUESTION);
+    await liveLoop();
+
+    const said = await runCtl(["answer", "q4", "--why", "the radar clips at 375px", "yo", "--repo", repo]);
+
+    assert.match(said, /note: the worker receives only "yo"; --why is kept in the journal and never sent to it/);
+  });
+
+  it("adds no note when there is no --why", async () => {
+    await journal({ type: "loop_started" }, { type: "iteration_started", row: "R", head: "a" }, QUESTION);
+    await liveLoop();
+
+    assert.equal(await runCtl(["answer", "q4", "yo", "--repo", repo]), "answered q4");
   });
 
   it("writes nothing for an id that does not wait, so a stale file can never answer a later question", async () => {

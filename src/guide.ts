@@ -112,7 +112,7 @@ function rules(facts: GuideFacts): string[] {
     "Never write into the repository tree. The worker commits there and treats a stray file as earlier work.",
     `Keep your notes in ${facts.runDir}/orchestrator-notes.md: that directory is the loop's own and not part of the tree.`,
     "Never kill a process you did not start, and never edit a file in the run directory by hand: the journal is the only state.",
-    "Answer with --why: it is journaled, and the next orchestrator session reads it.",
+    "Answer with --why: it is journaled, and the next orchestrator session reads it. The worker never sees it: it gets only the label or text, so a rejection or a correction names its defects in the answer itself (\"Reject: the radar clips at 375px\").",
     "A fresh orchestrator session needs only this guide, then status and pending. Start one every few iterations.",
   ];
 }

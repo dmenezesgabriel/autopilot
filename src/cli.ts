@@ -21,8 +21,8 @@ usage: autopilot <command> [--repo <dir>] ...
   pending            the questions and replies still waiting, as JSON
   watch              print, as JSON lines, the events an orchestrator must act on
   wait [--timeout s] print the next such event and return (exit 124 after --timeout s, default 270)
-  answer <id> [--why <reason>] <label>...
-  reply <id> [--why <reason>] <text>
+  answer <id> [--why <reason>] <label>...   --why is journaled, never sent to the worker
+  reply <id> [--why <reason>] <text>        --why is journaled, never sent to the worker
   use <harness> [--model <id>] [--effort <value>] | use --reset
   order <text> | order close <n> [--why <evidence>]   work for the worker, given every session until done
   orders             the open and closed orders
@@ -41,6 +41,9 @@ usage: autopilot <command> [--repo <dir>] ...
 /** Routes a command line to its command; the exit code is the loop's own for `run`, 0 or 1 otherwise. */
 export async function cli(argv: string[]): Promise<number> {
   const [command = "", ...rest] = argv;
+  // Before any command runs: `steer --help` sent "--help" to a worker as an instruction, and `run --help` started
+  // a loop (2026-12-11). A message is one argument, so a whole argument that is a help flag never is one.
+  if (rest.some(isHelpFlag)) return (console.log(USAGE), 0);
   if (command === "run") return runLoop(rest);
   if (command === "watch") return watchUntilInterrupted(rest);
   if (command === "wait") return waitUntilInterrupted(rest);
@@ -59,8 +62,12 @@ export async function cli(argv: string[]): Promise<number> {
   if (command === "ps") return print(await psCommand(rest));
   if (command === "pending") return print(await pending(rest));
   if (command === "--version" || command === "-v") return print(await readVersion());
-  if (command === "" || command === "--help" || command === "-h" || command === "help") return print(USAGE);
+  if (command === "" || isHelpFlag(command) || command === "help") return print(USAGE);
   throw new Error(`unknown command ${JSON.stringify(command)}\n\n${USAGE}`);
+}
+
+function isHelpFlag(argument: string): boolean {
+  return argument === "--help" || argument === "-h";
 }
 
 async function watchUntilInterrupted(args: string[]): Promise<number> {
