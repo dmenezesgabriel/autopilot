@@ -183,6 +183,19 @@ describe("autopilot wait: one call per wake-up", () => {
     assert.match(next.lines[0] ?? "", /"id":"q5"/);
   });
 
+  it("waits for a journal that does not exist yet, then delivers its first event", async () => {
+    // An orchestrator can start waiting before its loop writes anything; the call failed with ENOENT.
+    await rm(journal);
+    const waiting = runWait("--from-now");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await writeFile(journal, event("needs_answer", { id: "q6", questions: [] }));
+
+    const { code, lines } = await waiting;
+
+    assert.equal(code, 0);
+    assert.match(lines[0] ?? "", /"id":"q6"/);
+  });
+
   it("refuses a --types entry that names no event", async () => {
     await assert.rejects(() => runWait("--types", "iteration_dnoe"), /iteration_dnoe/);
   });

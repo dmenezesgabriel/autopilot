@@ -40,6 +40,9 @@ export async function sizeOf(path: string): Promise<number> {
 }
 
 export async function readRange(path: string, from: number, to: number): Promise<string> {
+  // An empty range reads nothing, so a journal the loop has not created yet (size 0) is not opened:
+  // `wait` started before its loop's first event failed with ENOENT (2026-12-12).
+  if (to <= from) return "";
   const handle = await open(path, "r");
   try {
     const buffer = Buffer.alloc(to - from);
