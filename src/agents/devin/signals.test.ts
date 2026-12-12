@@ -86,12 +86,13 @@ describe("signalsFrom", () => {
         toolCallId: "c1",
         command: "sleep 45; echo finished",
         rawCommand: null,
+        auto: true,
         outputPath: null,
       },
     ]);
   });
 
-  it("starts a shell for a backgrounding the agent itself asked for", () => {
+  it("marks a backgrounding the agent itself asked for as not auto", () => {
     const signals = signalsFrom(
       "session/update",
       update({
@@ -110,7 +111,7 @@ describe("signalsFrom", () => {
     const started = signals.find(
       (signal) => signal.type === "background_started",
     );
-    assert.equal(started?.type === "background_started" && started.shellId, "19d403");
+    assert.equal(started?.type === "background_started" && started.auto, false);
   });
 
   it("reads the exec command of a tool call as a tool_command signal", () => {

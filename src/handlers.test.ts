@@ -223,6 +223,7 @@ describe("buildHandlers journal", () => {
     command: "run the suite",
     toolCallId: null,
     rawCommand: null,
+    auto: false,
     outputPath: "/o/a.output",
   } as const;
 

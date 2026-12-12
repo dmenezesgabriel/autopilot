@@ -66,6 +66,9 @@ export class BackgroundTaskTracker {
         toolCallId: null,
         command: facts.command,
         rawCommand: null,
+        // Claude's task exit is proven by its output file, not the process
+        // table, so the liveness probe never rules on it.
+        auto: false,
         outputPath: facts.outputPath,
       },
     ];

@@ -48,6 +48,7 @@ describe("runIteration plan follow-up", () => {
           command: "wc -l src/*.ts",
           toolCallId: null,
           rawCommand: null,
+          auto: false,
           outputPath: null,
         });
         parts.ledger.apply({ type: "background_exited", shellId: "4bfba1", exitCode: 0 });
@@ -332,6 +333,7 @@ describe("runIteration", () => {
           command: "pnpm test",
           toolCallId: null,
           rawCommand: null,
+          auto: false,
           outputPath: null,
         });
         return "end_turn";
@@ -369,6 +371,7 @@ describe("runIteration", () => {
           command: "pnpm lint",
           toolCallId: null,
           rawCommand: null,
+          auto: false,
           outputPath: null,
         });
         parts.ledger.apply({
@@ -402,6 +405,7 @@ describe("runIteration", () => {
           command: "pnpm test",
           toolCallId: null,
           rawCommand: null,
+          auto: false,
           outputPath: "/o/k1.output",
         });
         return "end_turn";
@@ -437,6 +441,7 @@ describe("runIteration", () => {
           command: "pnpm test",
           toolCallId: null,
           rawCommand: null,
+          auto: false,
           outputPath: null,
         });
         return "end_turn";
@@ -467,6 +472,7 @@ describe("runIteration", () => {
           command: "pnpm test",
           toolCallId: "call_1",
           rawCommand: "pnpm test | tail -15",
+          auto: true,
           outputPath: null,
         });
         return "end_turn";
@@ -502,6 +508,7 @@ describe("runIteration", () => {
           command: "pnpm test",
           toolCallId: "call_1",
           rawCommand: null,
+          auto: true,
           outputPath: null,
         });
         return "end_turn";

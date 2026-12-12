@@ -299,6 +299,7 @@ describe("Claude notifications", () => {
           toolCallId: null,
           command: "pnpm test",
           rawCommand: null,
+          auto: false,
           outputPath: "/x/tasks/b1.output",
         }),
       ),

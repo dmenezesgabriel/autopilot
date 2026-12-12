@@ -318,6 +318,7 @@ describe("Devin signals", () => {
       toolCallId: "c1",
       command: "hostjob make test",
       rawCommand: "hostjob make test | tail -15",
+      auto: true,
       outputPath: null,
     });
   });
