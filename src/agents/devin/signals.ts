@@ -120,7 +120,6 @@ function backgroundStartOf(update: SessionUpdate, meta: UpdateMeta): AgentSignal
     command: meta["cognition.ai/backgroundCommand"] ?? "",
     // Joined onto the signal by the dialect from the tool_call's rawInput.
     rawCommand: null,
-    auto: meta["cognition.ai/backgroundRequested"] !== true,
     outputPath: null,
   };
 }

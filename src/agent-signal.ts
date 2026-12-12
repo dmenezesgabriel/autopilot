@@ -25,13 +25,6 @@ export type AgentSignal =
        * argv is matched against both.
        */
       rawCommand: string | null;
-      /**
-       * True when the harness itself moved a foreground call to the background
-       * (devin's ~10s exec timeout), rather than the model asking for it. The
-       * lost-terminal_exit race lives in that transition, so only these shells
-       * are checked against the kernel process table.
-       */
-      auto: boolean;
       /** The file the command's output goes to; null when the agent reports the command's exit itself. */
       outputPath: string | null;
     }

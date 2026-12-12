@@ -13,8 +13,6 @@ type RunningShell = {
   command: string;
   /** Every string a spawned process's argv may carry for this shell: the reported command and the command as spawned. */
   candidates: ReadonlySet<string>;
-  /** Whether the harness itself backgrounded the call — the only shells the process-liveness probe may rule on. */
-  auto: boolean;
 };
 type RateLimitSignal = Extract<AgentSignal, { type: "rate_limit" }>;
 
@@ -27,7 +25,7 @@ type RateLimitSignal = Extract<AgentSignal, { type: "rate_limit" }>;
  * reports again, so counting open tool calls would wait for work that is gone.
  *
  * @example
- * ledger.apply({ type: "background_started", shellId: "b1", toolCallId: "t1", command: "./gradlew testDebugUnitTest", rawCommand: null, auto: true, outputPath: "/x/b1.output" });
+ * ledger.apply({ type: "background_started", shellId: "b1", toolCallId: "t1", command: "./gradlew testDebugUnitTest", rawCommand: null, outputPath: "/x/b1.output" });
  * ledger.isWorking(); // true until the matching background_exited arrives
  */
 export class ActivityLedger {
@@ -85,7 +83,6 @@ export class ActivityLedger {
               (word): word is string => typeof word === "string" && word !== "",
             ),
           ),
-          auto: signal.auto,
         });
         break;
       case "background_exited":
@@ -143,16 +140,18 @@ export class ActivityLedger {
   }
 
   /**
-   * Auto-backgrounded shells none of whose commands appears in the live argv
-   * set. Only `auto` shells are ruled on: they started as a child of the agent
-   * process before the harness backgrounded them, so absence from its
-   * descendant tree can only mean exit. A shell with no candidate strings is
-   * never ruled dead — nothing about it is proven.
+   * Background shells none of whose commands appears in the live argv set.
+   * Every shell started as a `bash -c` child of the agent process, whether the
+   * harness backgrounded it or the model asked it to (both measured as
+   * descendants), so absence from its descendant tree can only mean exit. A
+   * requested shell's terminal_exit was lost too (devin, 2026-12-12), so the
+   * rule no longer stops at auto-backgrounded ones. A shell with no candidate
+   * strings is never ruled dead — nothing about it is proven.
    */
   deadShellIds(liveArgv: ReadonlySet<string>): string[] {
     const dead: string[] = [];
     for (const [shellId, shell] of this.runningShells) {
-      if (!shell.auto || shell.candidates.size === 0) continue;
+      if (shell.candidates.size === 0) continue;
       if ([...shell.candidates].some((word) => liveArgv.has(word))) continue;
       dead.push(shellId);
     }

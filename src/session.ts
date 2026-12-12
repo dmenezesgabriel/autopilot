@@ -180,7 +180,7 @@ function backgroundWatcherOf(context: LoopContext, handlers: AgentHandlers): Bac
 }
 
 /**
- * An auto-backgrounded shell started life as a `bash -c` child of the agent
+ * A background shell started life as a `bash -c` child of the agent
  * process, so when the agent reports no exit but the shell's command appears
  * in no descendant argv, the kernel has already recorded the exit the wire
  * lost. `null` from the probe means the tree could not be read and nothing is

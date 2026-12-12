@@ -38,7 +38,6 @@ describe("ActivityLedger", () => {
       toolCallId: "t2",
       command: "sleep 60",
       rawCommand: null,
-      auto: true,
       outputPath: null,
     });
     assert.deepEqual(ledger.runningForegroundCommands(), []);
@@ -68,7 +67,6 @@ describe("ActivityLedger", () => {
       command: "sleep 45",
       toolCallId: null,
       rawCommand: null,
-      auto: false,
       outputPath: "/o/task.output",
     });
 
@@ -84,7 +82,6 @@ describe("ActivityLedger", () => {
       command: "pnpm test",
       toolCallId: null,
       rawCommand: null,
-      auto: false,
       outputPath: "/o/task.output",
     });
 
@@ -105,7 +102,6 @@ describe("ActivityLedger", () => {
       command: "pnpm test",
       toolCallId: null,
       rawCommand: null,
-      auto: false,
       outputPath: "/o/task.output",
     });
     assert.equal(ledger.hasUnreportedExit(), false);
@@ -137,7 +133,6 @@ describe("ActivityLedger", () => {
       command: "pnpm test",
       toolCallId: null,
       rawCommand: null,
-      auto: false,
       outputPath: "/o/task.output",
     });
     let released = false;
@@ -224,7 +219,6 @@ describe("ActivityLedger.apply news", () => {
       command: "run the suite",
       toolCallId: null,
       rawCommand: null,
-      auto: false,
       outputPath: "/o/task.output",
     } as const;
 
@@ -247,12 +241,11 @@ describe("ActivityLedger liveness probe", () => {
     command: "sleep 45",
     toolCallId: "t1",
     rawCommand: null,
-    auto: true,
     outputPath: null,
     ...fields,
   });
 
-  it("rules an auto-backgrounded shell dead when no candidate is in live argv", () => {
+  it("rules a shell dead when no candidate is in live argv", () => {
     const ledger = new ActivityLedger();
     ledger.apply(started("a", { command: "sleep 45", rawCommand: "sleep 45 | tail -5" }));
 
@@ -264,11 +257,14 @@ describe("ActivityLedger liveness probe", () => {
     assert.equal(ledger.deadShellIds(new Set(["sleep 45"])).length, 0);
   });
 
-  it("never rules on a shell the agent itself sent to the background", () => {
+  it("rules a shell the agent itself sent to the background dead too when it left the tree", () => {
+    // devin 2026-12-12, shell f1d710: a requested background exited and its terminal_exit never came;
+    // requested shells also run under the agent, so the wait held for a process long gone.
     const ledger = new ActivityLedger();
-    ledger.apply(started("a", { auto: false }));
+    ledger.apply(started("a", {}));
 
-    assert.deepEqual(ledger.deadShellIds(new Set()), []);
+    assert.deepEqual(ledger.deadShellIds(new Set()), ["a"]);
+    assert.deepEqual(ledger.deadShellIds(new Set(["sleep 45"])), []);
   });
 
   it("never rules on a shell with no candidate command strings", () => {
