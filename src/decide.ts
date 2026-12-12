@@ -106,13 +106,15 @@ function decideAfterEndTurn(world: World): Decision {
   if (world.limit) return decideForLimit(world.limit, world.canProbe);
   if (world.steered) return { do: "steer" };
   if (world.working) return { do: "await_work" };
+  // An agent that ends the turn when its plan exit is declined, instead of
+  // cancelling it, is told apart from one that stopped without working by the
+  // decline the loop made itself. It outranks an unreported exit: the approval
+  // carries that report, where a turn spent on it alone made the agent re-send
+  // a plan exit the loop declined again (devin swe-2-high, 2026-12-11).
+  if (world.planDeclined) return { do: "approve_plan" };
   // Checked before the stall count: an exit the agent has not heard about is
   // a race the loop lost, not a sign that the agent stopped without working.
   if (world.unreportedExit && isUnfinished(world)) return { do: "await_work" };
-  // An agent that ends the turn when its plan exit is declined, instead of
-  // cancelling it, is told apart from one that stopped without working by the
-  // decline the loop made itself.
-  if (world.planDeclined) return { do: "approve_plan" };
   if (world.descendantWork && world.mode !== PLAN_MODE && (!world.commitsMade || !world.clean)) {
     return { do: "await_work" };
   }

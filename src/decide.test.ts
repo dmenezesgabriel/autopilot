@@ -196,6 +196,15 @@ describe("decide after a declined plan exit", () => {
     assert.deepEqual(decide(END_TURN, world({ mode: "plan", planDeclined: true })), { do: "approve_plan" });
   });
 
+  it("approves the plan the loop declined even when a planning command's exit is unreported", () => {
+    // devin swe-2-high, 2026-12-11: an 8 s command exited during planning, the loop
+    // declined the plan exit to approve it, then held the plan for that exit and sent a turn instead.
+    assert.deepEqual(
+      decide(END_TURN, world({ mode: "plan", planDeclined: true, unreportedExit: true })),
+      { do: "approve_plan" },
+    );
+  });
+
   it("does not read a stop in plan mode as an approval when the loop declined nothing", () => {
     assert.deepEqual(decide(END_TURN, world({ mode: "plan" })), {
       do: "ask_reply",

@@ -37,6 +37,40 @@ describe("runIteration plan follow-up", () => {
     assert.equal(outcome.kind, "done");
   });
 
+  it("approves a declined plan at once and tells the agent how its planning command ended", async () => {
+    // devin swe-2-high, 2026-12-11: the exit was unreported, the loop held the plan for it and the
+    // agent re-sent its plan exit; the exit's report rides on the approval instead of a turn of its own.
+    const { deps, agent, events } = build((parts) => [
+      () => {
+        parts.ledger.apply({
+          type: "background_started",
+          shellId: "4bfba1",
+          command: "wc -l src/*.ts",
+          toolCallId: null,
+          rawCommand: null,
+          auto: false,
+          outputPath: null,
+        });
+        parts.ledger.apply({ type: "background_exited", shellId: "4bfba1", exitCode: 0 });
+        parts.ledger.apply({ type: "plan_proposed", plan: "create hi.txt" });
+        parts.ledger.planDeclined = true;
+        return "end_turn";
+      },
+      commitsInBypass(parts),
+    ]);
+    deps.planFollowUp = FOLLOW_UP;
+
+    const outcome = await runIteration(deps);
+
+    assert.equal(agent.promptTexts().length, 2);
+    assert.ok(!events.map((e) => e.type).includes("awaiting_work"));
+    assert.equal(
+      agent.promptTexts()[1],
+      `${FOLLOW_UP}\n\n${APPROVED}\n\ncreate hi.txt\n\nThe background command \`wc -l src/*.ts\` exited with code 0.`,
+    );
+    assert.equal(outcome.kind, "done");
+  });
+
   it("leaves plan mode into the bypass mode its agent names", async () => {
     const { deps, agent } = build((parts) => [
       declinesPlanExit(parts),

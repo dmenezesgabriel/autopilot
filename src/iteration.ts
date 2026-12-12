@@ -355,7 +355,10 @@ async function approvePlan(deps: IterationDeps): Promise<Next> {
   ledger.proposedPlan = null;
   ledger.planDeclined = false;
   await deps.emit({ type: "plan_approved", via: command });
-  return textPrompt(`${command}\n\n${PLAN_APPROVED_NOTICE}\n\n${plan}`);
+  // A command that ended while the agent planned is reported here, not in a turn of its own.
+  const finished = ledger.drainFinishedShells();
+  const report = finished.length === 0 ? "" : `\n\n${describeFinished(finished)}`;
+  return textPrompt(`${command}\n\n${PLAN_APPROVED_NOTICE}\n\n${plan}${report}`);
 }
 
 /**
@@ -470,13 +473,19 @@ async function awaitDescendantWork(
 /** Tells the agent how each background command it is waiting on ended; with none to tell, it simply continues. */
 function reportFinished(finished: FinishedShell[]): Next {
   if (finished.length === 0) return { prompt: CONTINUE };
-  const report = finished
-    .map(
-      (shell) =>
-        `The background command \`${shell.command}\` ${describeShellEnd(shell.exitCode, shell.via)}.`,
-    )
+  return textPrompt(`${describeFinished(finished)}\nContinue from there.`);
+}
+
+/**
+ * One line per finished background command, saying how it ended.
+ *
+ * @example describeFinished([{ command: "pnpm lint", exitCode: 0, via: null }])
+ * // => "The background command `pnpm lint` exited with code 0."
+ */
+function describeFinished(finished: readonly FinishedShell[]): string {
+  return finished
+    .map((shell) => `The background command \`${shell.command}\` ${describeShellEnd(shell.exitCode, shell.via)}.`)
     .join("\n");
-  return textPrompt(`${report}\nContinue from there.`);
 }
 
 /**
