@@ -196,6 +196,17 @@ describe("decide after a declined plan exit", () => {
     assert.deepEqual(decide(END_TURN, world({ mode: "plan", planDeclined: true })), { do: "approve_plan" });
   });
 
+  it("asks for the next row when the iteration's commits left the backlog naming none", () => {
+    // 14 of 15 backlog_exhausted stops (3 repositories, 2026-11-19..12-11) followed a shipping commit that
+    // dropped the next marker with open rows left; the loop finished, then stopped until someone moved it.
+    assert.deepEqual(decide(END_TURN, world({ nextRowLost: true })), { do: "remind_next_row" });
+  });
+
+  it("asks about a dirty tree before a lost next row, and finishes once the replies are spent", () => {
+    assert.deepEqual(decide(END_TURN, world({ nextRowLost: true, clean: false })), { do: "ask_reply", why: "dirty_tree" });
+    assert.deepEqual(decide(END_TURN, world({ nextRowLost: true, replyRounds: MAX_REPLY_ROUNDS })), { do: "finish" });
+  });
+
   it("approves the plan the loop declined even when a planning command's exit is unreported", () => {
     // devin swe-2-high, 2026-12-11: an 8 s command exited during planning, the loop
     // declined the plan exit to approve it, then held the plan for that exit and sent a turn instead.

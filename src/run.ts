@@ -9,13 +9,11 @@ import {
   type ChoiceOverride,
   type RefreshDeps,
 } from "./agent-choice.ts";
-import { readNextRow, type BacklogPorts } from "./backlog-source.ts";
-import { captureFirstLine, checkCommandDetailed, runCommand } from "./command-runner.ts";
+import { checkCommandDetailed, runCommand } from "./command-runner.ts";
 import { requiredValue } from "./flags.ts";
 import { GitCli } from "./git-probe.ts";
-import { readTextIfPresent } from "./optional-file.ts";
 import { DEFAULT_TIMING, DirectoryMailboxFiles, Mailbox, nextAskNumber } from "./mailbox.ts";
-import { planFollowUpOf, rotationStateOf, type LoopContext } from "./loop-context.ts";
+import { nextRowOf, planFollowUpOf, rotationStateOf, type LoopContext } from "./loop-context.ts";
 import { pickInChain } from "./rotation.ts";
 import {
   readHostReadings,
@@ -121,11 +119,6 @@ export function overrideFromFlags(
   };
 }
 
-const backlogPorts: BacklogPorts = {
-  readText: readTextIfPresent,
-  firstLine: captureFirstLine,
-};
-
 function choiceDeps(context: LoopContext): RefreshDeps {
   return {
     read: () => context.runDir.readChoice(),
@@ -139,7 +132,7 @@ function preflightDeps(context: LoopContext): PreflightDeps {
   return {
     repoRoot: context.repoRoot,
     leftover: context.workflow.leftover,
-    nextRow: () => readNextRow(context.workflow.backlog, context.repoRoot, backlogPorts),
+    nextRow: () => nextRowOf(context),
     checkHost: context.workflow.hostCheck,
     memoryStallPct: context.workflow.memoryStallPct,
     minFreeGb: context.workflow.minFreeGb,

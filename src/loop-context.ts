@@ -7,6 +7,9 @@ import type { RunDir } from "./run-dir.ts";
 import type { Workflow } from "./workflow.ts";
 import type { WorkflowEngine } from "./workflow-engine.ts";
 import { messageOf } from "./error-message.ts";
+import { readNextRow, type BacklogPorts } from "./backlog-source.ts";
+import { captureFirstLine } from "./command-runner.ts";
+import { readTextIfPresent } from "./optional-file.ts";
 
 /** Everything one loop run shares: the repository, its workflow as last read, and the ways to journal and ask. */
 export type LoopContext = {
@@ -28,6 +31,21 @@ export type LoopContext = {
   /** Registers an active-session teardown callback so SIGTERM/SIGINT stops and reaps the live session cleanly. */
   setActiveCleanup?(fn: (() => Promise<void>) | null): void;
 };
+
+const BACKLOG_PORTS: BacklogPorts = {
+  readText: readTextIfPresent,
+  firstLine: captureFirstLine,
+};
+
+/**
+ * The next row the workflow's backlog names right now, or null when none: read before an iteration
+ * starts and again when one would finish, so both readings agree on what "next" means.
+ *
+ * @example await nextRowOf(context) // => "SL-083"
+ */
+export function nextRowOf(context: LoopContext): Promise<string | null> {
+  return readNextRow(context.workflow.backlog, context.repoRoot, BACKLOG_PORTS);
+}
 
 export function promptFileOf(context: LoopContext): string {
   return context.flags.prompt ?? resolve(context.repoRoot, context.workflow.prompt);

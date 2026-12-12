@@ -18,7 +18,7 @@ import { buildHandlers } from "./handlers.ts";
 import { runIteration, type IterationDeps, type IterationOutcome } from "./iteration.ts";
 import { RpcError } from "./json-rpc.ts";
 import { limitProbeFor } from "./limit-probe.ts";
-import { planFollowUpOf, promptFileOf, rotationStateOf, type LoopContext } from "./loop-context.ts";
+import { nextRowOf, planFollowUpOf, promptFileOf, rotationStateOf, type LoopContext } from "./loop-context.ts";
 import { liveArgvOf, nodeProcfs } from "./proc-tree.ts";
 import { spawnAcpAgent, type SpawnedAgent } from "./spawn-agent.ts";
 import { askOrchestratorTool } from "./ask-tool.ts";
@@ -277,6 +277,7 @@ async function iterationDepsOf(
     turnCensus: new MarkedTurnCensus(new ProcfsSessionProcesses(), mark, spawned.pid),
     ignoreTurnProcess: choice.profile.ignoreTurnProcess,
     pollSteer: () => context.runDir.takeSteer(),
+    nextRow: row === undefined ? null : () => nextRowOf(context),
   };
 }
 

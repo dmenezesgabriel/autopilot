@@ -272,6 +272,32 @@ describe("runIteration for an agent whose plan ends its turn", () => {
   });
 });
 
+describe("runIteration backlog postcondition", () => {
+  it("reminds the agent once when its shipping commit left the backlog naming no next row, then finishes", async () => {
+    // The second stop keeps the backlog unmarked (the agent judged it finished): one reminder, not two,
+    // and no orchestrator round trip, so a finished backlog costs one short turn.
+    const { deps, agent, askReply, events } = build((parts) => [commitsInBypass(parts), () => "end_turn"]);
+    deps.nextRow = async () => null;
+
+    const outcome = await runIteration(deps);
+
+    assert.equal(askReply.calls.length, 0);
+    assert.match(agent.promptTexts()[1] ?? "", /no row marked as the next one/);
+    assert.equal(events.filter((event) => event.type === "next_row_reminded").length, 1);
+    assert.equal(outcome.kind, "done");
+  });
+
+  it("finishes without asking when the backlog still names a next row", async () => {
+    const { deps, askReply } = build((parts) => [commitsInBypass(parts)]);
+    deps.nextRow = async () => "ROW-2";
+
+    const outcome = await runIteration(deps);
+
+    assert.equal(askReply.calls.length, 0);
+    assert.equal(outcome.kind, "done");
+  });
+});
+
 describe("runIteration", () => {
   it("is done when the agent stopped in bypass with a new commit and a clean tree", async () => {
     const { deps, agent } = build((parts) => [commitsInBypass(parts)]);

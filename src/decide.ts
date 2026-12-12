@@ -35,6 +35,8 @@ export type World = {
   steered?: boolean;
   /** The turn started descendant processes under the agent tree that are still running (for harnesses without background-shell frames). */
   descendantWork?: boolean;
+  /** The iteration began on a backlog row, has committed, and the backlog now names no next row; not yet reminded about. */
+  nextRowLost?: boolean;
 };
 
 export type ReplyReason = "plan_not_exited" | "no_commit" | "dirty_tree";
@@ -44,6 +46,7 @@ export type Decision =
   | { do: "approve_plan" }
   | { do: "await_work" }
   | { do: "ask_reply"; why: ReplyReason }
+  | { do: "remind_next_row" }
   | { do: "steer" }
   | { do: "continue" }
   | { do: "wait_until"; wakeAt: Date }
@@ -124,6 +127,11 @@ function decideAfterEndTurn(world: World): Decision {
     return { do: "ask_reply", why: "plan_not_exited" };
   if (!world.commitsMade) return { do: "ask_reply", why: "no_commit" };
   if (!world.clean) return { do: "ask_reply", why: "dirty_tree" };
+  // A postcondition on the finish: a shipping commit that drops the next marker
+  // stops the loop at the next iteration with open rows left (14 of 15 such
+  // stops, 2026-11-19..12-11). The agent that shipped knows the next row best,
+  // so it is reminded directly; no orchestrator judgment is needed.
+  if (world.nextRowLost) return { do: "remind_next_row" };
   return { do: "finish" };
 }
 

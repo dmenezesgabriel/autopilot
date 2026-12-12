@@ -85,6 +85,8 @@ export interface IterationDeps {
   ignoreTurnProcess?: RegExp;
   /** Polls for an operator-requested mid-turn redirect (`autopilot steer`); consumes it once read. */
   pollSteer?(): Promise<{ text: string; why?: string } | null>;
+  /** The backlog's next row as of now, when the iteration began on one; absent, the finish has no backlog postcondition. */
+  nextRow?: (() => Promise<string | null>) | null;
 }
 
 /** A session that now runs on another choice of the same harness, context kept. */
@@ -116,6 +118,10 @@ export type IterationOutcome =
   | { kind: "crashed" };
 
 const CONTINUE: PromptBlock[] = [{ type: "text", text: "continue" }];
+
+/** Sent once when the iteration's commits left the backlog naming no next row; the loop would stop on it. */
+const NEXT_ROW_REMINDER =
+  "Your commits left the backlog with no row marked as the next one, so the loop would stop. If open rows remain, move the next marker onto the next row in a commit, then stop. If the backlog is finished, say so and stop.";
 // Worded as an instruction to act: "Plan:" as a label made the agent read the
 // follow-up as another request to plan (measured on claude-agent-acp 0.91.0).
 const PLAN_APPROVED_NOTICE =
@@ -135,7 +141,7 @@ export async function runIteration(
   ledger.mode = PLAN_MODE;
   const headBefore = await git.head();
   let prompt = deps.openingPrompt;
-  let rounds: Rounds = { replyRounds: 0, errorRetries: 0 };
+  let rounds: Rounds = { replyRounds: 0, errorRetries: 0, nextRowReminded: false };
   for (;;) {
     const gone = await probeUp(deps);
     if (gone !== null) return gone;
@@ -181,15 +187,31 @@ function withText(prompt: PromptBlock[], text: string | null): PromptBlock[] {
   return [...prompt, { type: "text", text }];
 }
 
-/** How many times this iteration has asked the agent for a reply, and how many errors in a row it has retried. */
-type Rounds = { replyRounds: number; errorRetries: number };
+/**
+ * How many times this iteration has asked the agent for a reply, how many errors in a row it has retried,
+ * and whether it already reminded the agent of a lost next row: reminded once, an agent that leaves the backlog
+ * unmarked judged it finished, and the loop finishes.
+ */
+type Rounds = { replyRounds: number; errorRetries: number; nextRowReminded: boolean };
 
 /** A reply round counts for the whole iteration; an error retry streak ends at the first turn that is not retried. */
 function roundsAfter(rounds: Rounds, decision: Decision): Rounds {
   return {
     replyRounds: rounds.replyRounds + (decision.do === "ask_reply" ? 1 : 0),
     errorRetries: decision.do === "retry" ? rounds.errorRetries + 1 : 0,
+    nextRowReminded: rounds.nextRowReminded || decision.do === "remind_next_row",
   };
+}
+
+/**
+ * Whether the iteration's commits left the backlog naming no next row, reminded at most once. Read only
+ * after a commit, so a turn that changed nothing reads no backlog.
+ *
+ * @example await nextRowLost(deps, { commitsMade: true, rounds }) // => true when nextRow() reads null
+ */
+async function nextRowLost(deps: IterationDeps, turn: { commitsMade: boolean; rounds: Rounds }): Promise<boolean> {
+  if (!deps.nextRow || !turn.commitsMade || turn.rounds.nextRowReminded) return false;
+  return (await deps.nextRow()) === null;
 }
 
 /** What {@link decide} sees after a turn: the ledger's reading of the agent, the repository's state, and this iteration's counts. */
@@ -198,13 +220,16 @@ async function worldOf(
   turn: { limit: RateLimitVerdict | null; commitsMade: boolean; rounds: Rounds; descendantWork: boolean; steered: boolean },
 ): Promise<World> {
   const { ledger } = deps;
+  const { replyRounds, errorRetries } = turn.rounds;
   return {
     mode: ledger.mode,
     working: ledger.isWorking(),
     unreportedExit: ledger.hasUnreportedExit(),
     commitsMade: turn.commitsMade,
     clean: await deps.git.isClean(),
-    ...turn.rounds,
+    replyRounds,
+    errorRetries,
+    nextRowLost: await nextRowLost(deps, turn),
     limit: turn.limit,
     planDeclined: ledger.planDeclined,
     canProbe: deps.limitProbe !== null,
@@ -316,6 +341,9 @@ async function act(
     }
     case "continue":
       return { prompt: CONTINUE };
+    case "remind_next_row":
+      await deps.emit({ type: "next_row_reminded" });
+      return textPrompt(NEXT_ROW_REMINDER);
     case "wait_until":
       return waitForLimit(
         deps,

@@ -192,11 +192,13 @@ describe("a process a session leaves running", () => {
 
     const pid = Number(await result.state("leftover.pid"));
     const censuses = result.events.filter((event) => event["type"] === "turn_processes");
-    const lastTurn = censuses.at(-1)?.["processes"] as Array<{ pid: number; ppid: number | null; command: string; startedThisTurn: boolean; descendant: boolean }>;
-    const detached = lastTurn.find((entry) => entry.pid === pid);
+    type Entry = { pid: number; ppid: number | null; command: string; startedThisTurn: boolean; descendant: boolean };
+    // The census of the turn that started it: the first that lists it (a finished backlog adds a reminder turn after).
+    const startingTurn = censuses.map((event) => event["processes"] as Entry[]).find((entries) => entries.some((entry) => entry.pid === pid)) ?? [];
+    const detached = startingTurn.find((entry) => entry.pid === pid);
     assert.deepEqual(detached && { pid: detached.pid, command: detached.command, startedThisTurn: detached.startedThisTurn, descendant: detached.descendant }, { pid, command: "sleep 300", startedThisTurn: true, descendant: false });
     assert.equal(typeof detached?.ppid, "number");
-    assert.ok(lastTurn.some((entry) => /fake-claude-acp/.test(entry.command) && !entry.startedThisTurn), JSON.stringify(lastTurn));
+    assert.ok(startingTurn.some((entry) => /fake-claude-acp/.test(entry.command) && !entry.startedThisTurn), JSON.stringify(startingTurn));
   });
 });
 

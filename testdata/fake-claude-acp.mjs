@@ -30,6 +30,7 @@ let mode = "auto";
 let asked = false;
 let silenced = false;
 let limited = false;
+let worked = false;
 let nextRequestId = 100;
 const waiting = new Map();
 let cwd = process.cwd();
@@ -92,8 +93,13 @@ function exitPlanRequest() {
   };
 }
 
+/**
+ * The scripted work runs once per session, as a real agent's would: a later prompt in the same session
+ * (a reply or a reminder after the work shipped) gets an answer, not the same commit again.
+ */
 function work() {
-  if (me.work) execSync(me.work, { cwd, stdio: "inherit" });
+  if (me.work && !worked) execSync(me.work, { cwd, stdio: "inherit" });
+  worked = true;
   update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "done" } });
 }
 
