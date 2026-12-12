@@ -67,7 +67,7 @@ export const EVENTS = {
   plan_approved: { kind: "telemetry", fields: ["via"], means: "The loop approved the plan under the follow-up command" },
   turn_started: { kind: "telemetry", fields: [], means: "The agent was sent a prompt and its turn began; with `turn_ended` it bounds the time the agent spends in a turn, and what lies between turns is waiting" },
   turn_ended: { kind: "telemetry", fields: ["end", "decision"], means: "A prompt turn ended and the loop chose its next step" },
-  turn_steered: { kind: "telemetry", fields: ["text", "why"], means: "The operator interrupted a running turn and sent a redirect in the same session" },
+  turn_steered: { kind: "telemetry", fields: ["text", "why", "released"], means: "The operator sent a redirect in the same session: a running turn is cancelled first; during a wait for background shells, the shells waited on (released) are no longer awaited" },
   next_row_reminded: { kind: "telemetry", fields: [], means: "The iteration's commits left the backlog naming no next row, and the agent was reminded once to move the marker or say the backlog is finished" },
   awaiting_work: { kind: "telemetry", fields: ["running", "exitUnreported"], means: "The turn ended while a background command still runs" },
   needs_answer: { act: "`autopilot answer <id> --why \"<evidence>\" \"<label>\" ...`, one label per question; a label that is not an offered option is sent as the question's own \"Other\" text. The reason in --why is journaled. Escalate to the user what only they can decide: money, credentials, destructive actions.", kind: "decision", fields: ["id", "questions"], means: "The agent asked a multiple-choice question and waits" },

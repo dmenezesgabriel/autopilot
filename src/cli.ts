@@ -30,7 +30,7 @@ usage: autopilot <command> [--repo <dir>] ...
   tail [--turns n] [--tools n] [--chars n] [--json]   readable recent turns and tool calls from the newest transcript
   pause [--why <reason>]   hold before the next iteration and freeze ask timeouts until resumed
   resume                   clear a pause so the loop continues
-  steer [--why <reason>] <text>     cancel the running turn, keep the session alive, and send <text> next
+  steer [--why <reason>] <text>     cancel the running turn (or end a wait on background work), keep the session alive, and send <text> next
   stop
   report [--since <48h|7d|ISO>] [--by model|row] [--json]   run health, model/row scorecards, cost, and drift alerts
   service print|install [run flags]

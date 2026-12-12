@@ -122,6 +122,21 @@ export class ActivityLedger {
     return [...this.runningShells.values()].map((shell) => shell.command);
   }
 
+  /**
+   * Stops tracking every running shell and returns their commands: an operator's steer during a wait
+   * overrides it, and a shell whose exit was lost would otherwise be awaited again at every turn's end
+   * (f1d710, 2026-12-12). A later exit for one is ignored. A job that really still runs is a live
+   * descendant, so the turn census still holds the loop for it.
+   *
+   * @example ledger.releaseRunning() // => ["jobq make check"]
+   */
+  releaseRunning(): string[] {
+    const released = this.runningCommands();
+    this.runningShells.clear();
+    this.releaseIdleWaiters();
+    return released;
+  }
+
   /** Foreground shell commands started this turn that have not reported finished; for silence diagnostics only, never `isWorking`. */
   runningForegroundCommands(): string[] {
     return [...this.activeCommands.values()];

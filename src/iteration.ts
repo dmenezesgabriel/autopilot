@@ -339,11 +339,8 @@ async function act(
       return textPrompt(
         await deps.askReply(decision.why, deps.ledger.lastMessage()),
       );
-    case "steer": {
-      const text = steered?.text ?? "";
-      await deps.emit({ type: "turn_steered", text, why: steered?.why ?? null });
-      return textPrompt(text);
-    }
+    case "steer":
+      return deliverSteer(deps, steered ?? { text: "" });
     case "continue":
       return { prompt: CONTINUE };
     case "remind_next_row":
@@ -450,6 +447,7 @@ async function awaitWork(deps: IterationDeps): Promise<Next> {
   });
   await deps.probeShellExits?.();
   const outcome = await waitForShells(deps);
+  if (typeof outcome === "object") return deliverSteer(deps, outcome, ledger.releaseRunning());
   if (outcome === "ceiling") {
     await deps.emit({
       type: "possibly_hung",
@@ -496,6 +494,8 @@ async function awaitDescendantWork(
       };
     }
     await deps.clock.sleep(Math.min(deps.timing.backgroundLivenessProbeMs, remaining));
+    const steer = (await deps.pollSteer?.()) ?? null;
+    if (steer !== null) return deliverSteer(deps, steer);
     stillRunning = (await deps.turnCensus.end()).filter((entry) => watched.has(entry.pid));
     if (stillRunning.length === 0) {
       return textPrompt("The background work you started has finished. Read its output and continue from there.");
@@ -529,7 +529,7 @@ function describeFinished(finished: readonly FinishedShell[]): string {
  */
 async function waitForShells(
   deps: IterationDeps,
-): Promise<"idle" | "ceiling"> {
+): Promise<"idle" | "ceiling" | SteerRequest> {
   const { ledger, clock, timing } = deps;
   const deadline = clock.now() + timing.backgroundCeilingMs;
   for (;;) {
@@ -541,8 +541,29 @@ async function waitForShells(
       clock.sleep(Math.min(timing.backgroundLivenessProbeMs, remaining)),
     ]);
     if (!ledger.isWorking()) return "idle";
+    // A steer is the operator's way out of a wait that will not end (a lost exit): taken on each tick.
+    const steer = (await deps.pollSteer?.()) ?? null;
+    if (steer !== null) return steer;
     await deps.probeShellExits?.();
   }
+}
+
+/**
+ * Sends the operator's redirect as the next prompt, journaled as a steer. During a turn the turn is
+ * cancelled first. During a wait for background shells there is no turn, and the steer releases the shells
+ * the loop waited on (`released`): the agent is told the loop no longer waits for them, and the turn census
+ * still holds the loop for any that is a live process at the next turn's end.
+ *
+ * @example await deliverSteer(deps, { text: "run the unit tests instead", why: "tablet unplugged" }, [])
+ */
+async function deliverSteer(deps: IterationDeps, steer: SteerRequest, released: readonly string[] = []): Promise<Next> {
+  if (released.length === 0) {
+    await deps.emit({ type: "turn_steered", text: steer.text, why: steer.why ?? null });
+    return textPrompt(steer.text);
+  }
+  await deps.emit({ type: "turn_steered", text: steer.text, why: steer.why ?? null, released: [...released] });
+  const list = released.map((command) => `\`${command}\``).join(", ");
+  return textPrompt(`${steer.text}\n\nThe loop no longer waits for ${list}: if it still runs, check it yourself before you rely on its result.`);
 }
 
 /** A null code is a task that was killed: no exit code exists, so none is claimed. */

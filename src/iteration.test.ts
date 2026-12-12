@@ -910,6 +910,104 @@ describe("runIteration turn census", () => {
   });
 });
 
+describe("runIteration operator steer during a wait for background work", () => {
+  const STEER = { text: "Stop waiting: the job is dead; check it and continue.", why: "exit lost" };
+
+  it("delivers a steer while it waits on a background shell, and releases the shell it waited on", async () => {
+    // 2026-12-12: a steer queued while the loop waited on a shell whose exit was lost sat
+    // undelivered until a restart; a steer is the operator's way out of a wait that will not end.
+    let steered = false;
+    const { deps, agent, events, ledger } = build((parts) => [
+      () => {
+        parts.ledger.apply({ type: "mode_changed", mode: "bypass" });
+        parts.ledger.apply({ type: "background_started", shellId: "s1", command: "jobq make check", toolCallId: null, rawCommand: null, auto: false, outputPath: null });
+        return "end_turn";
+      },
+      () => {
+        parts.ledger.apply({ type: "background_exited", shellId: "s1", exitCode: 0 });
+        return commitsInBypass(parts)();
+      },
+    ]);
+    deps.pollSteer = async () => (steered ? null : ((steered = true), STEER));
+
+    const outcome = await runIteration(deps);
+
+    assert.equal(outcome.kind, "done");
+    assert.equal(agent.promptTexts()[1], `${STEER.text}\n\nThe loop no longer waits for \`jobq make check\`: if it still runs, check it yourself before you rely on its result.`);
+    assert.deepEqual(events.find((e) => e.type === "turn_steered"), { type: "turn_steered", text: STEER.text, why: STEER.why, released: ["jobq make check"] });
+    assert.ok(events.findIndex((e) => e.type === "awaiting_work") < events.findIndex((e) => e.type === "turn_steered"));
+    assert.equal(ledger.isWorking(), false);
+  });
+
+  it("delivers a steer while it waits on a job the census found, for harnesses without background shells", async () => {
+    const job = { pid: 77, ppid: 10, command: "bash scripts/gate.sh", startedThisTurn: true, startedThisSession: true, descendant: true };
+    let steered = false;
+    const { deps, agent, events } = build((parts) => [
+      () => {
+        parts.ledger.mode = "bypass";
+        parts.git.clean = false;
+        parts.census.running = [job];
+        return "end_turn";
+      },
+      () => {
+        parts.git.clean = true;
+        parts.census.running = [];
+        return commitsInBypass(parts)();
+      },
+    ]);
+    deps.pollSteer = async () => (steered ? null : ((steered = true), STEER));
+
+    const outcome = await runIteration(deps);
+
+    assert.equal(outcome.kind, "done");
+    assert.equal(agent.promptTexts()[1], STEER.text);
+    assert.equal(events.filter((e) => e.type === "turn_steered").length, 1);
+  });
+
+  it("is a way out of a wait on a shell whose exit was lost: after the steered turn the loop does not wait on it again", async () => {
+    // f1d710's shape: the shell's exit never comes and its process is gone (the census finds nothing).
+    let steered = false;
+    const { deps, agent, events } = build((parts) => [
+      () => {
+        parts.ledger.apply({ type: "mode_changed", mode: "bypass" });
+        parts.ledger.apply({ type: "background_started", shellId: "f1", command: "for i in $(seq 1 90); do sleep 60; done", toolCallId: null, rawCommand: null, auto: false, outputPath: null });
+        return "end_turn";
+      },
+      commitsInBypass(parts),
+    ]);
+    deps.pollSteer = async () => (steered ? null : ((steered = true), STEER));
+
+    const outcome = await runIteration(deps);
+
+    assert.equal(outcome.kind, "done");
+    assert.match(agent.promptTexts()[1] ?? "", /^Stop waiting: the job is dead; check it and continue\.\n\nThe loop no longer waits for `for i in \$\(seq 1 90\); do sleep 60; done`/);
+    assert.equal(events.filter((e) => e.type === "awaiting_work").length, 1);
+    assert.ok(!events.some((e) => e.type === "possibly_hung"));
+  });
+
+  it("waits on as before when no steer comes", async () => {
+    const { deps, agent, events } = build((parts) => [
+      () => {
+        parts.ledger.apply({ type: "mode_changed", mode: "bypass" });
+        parts.ledger.apply({ type: "background_started", shellId: "s2", command: "pnpm test", toolCallId: null, rawCommand: null, auto: false, outputPath: null });
+        return "end_turn";
+      },
+      commitsInBypass(parts),
+    ]);
+    const baseEmit = deps.emit;
+    deps.emit = async (event) => {
+      await baseEmit(event);
+      if (event.type === "awaiting_work") deps.ledger.apply({ type: "background_exited", shellId: "s2", exitCode: 0 });
+    };
+    deps.pollSteer = async () => null;
+
+    await runIteration(deps);
+
+    assert.ok(!events.some((e) => e.type === "turn_steered"));
+    assert.match(agent.promptTexts()[1] ?? "", /`pnpm test` exited with code 0/);
+  });
+});
+
 describe("runIteration operator steer", () => {
   it("cancels the active turn on a steer, journals turn_steered, and sends the redirect in the same session", async () => {
     let steerSent = false;

@@ -240,6 +240,27 @@ describe("ActivityLedger.apply news", () => {
   });
 });
 
+describe("ActivityLedger releasing what an operator's steer stops awaiting", () => {
+  const started = (shellId: string, command: string) => ({
+    type: "background_started" as const, shellId, command, toolCallId: null, rawCommand: null, auto: false, outputPath: null,
+  });
+
+  it("stops tracking every running shell, returns their commands, and ignores a later exit for them", async () => {
+    const ledger = new ActivityLedger();
+    ledger.apply(started("a", "jobq make check"));
+    ledger.apply(started("b", "sleep 60"));
+    const idle = ledger.whenIdle();
+
+    const released = ledger.releaseRunning();
+    ledger.apply({ type: "background_exited", shellId: "a", exitCode: 0 });
+
+    assert.deepEqual(released, ["jobq make check", "sleep 60"]);
+    assert.equal(ledger.isWorking(), false);
+    await idle;
+    assert.deepEqual(ledger.drainFinishedShells(), []);
+  });
+});
+
 describe("ActivityLedger liveness probe", () => {
   const started = (shellId: string, fields: Record<string, unknown>) => ({
     type: "background_started" as const,
