@@ -158,6 +158,22 @@ describe("autopilot wait: one call per wake-up", () => {
     assert.equal(code, 124);
   });
 
+  it("wakes for the events --types names instead of the workflow's wake list, as `watch` does", async () => {
+    // Orchestrators watch with --types (iteration_done to review each ship); moving to a long background
+    // `wait` must keep the events they chose.
+    await runWait("--types", "iteration_done");
+    await appendFile(journal, event("needs_answer", { id: "q3", questions: [] }) + event("iteration_done", { head: "abc" }));
+
+    const { code, lines } = await runWait("--types", "iteration_done");
+
+    assert.equal(code, 0);
+    assert.match(lines[0] ?? "", /"type":"iteration_done"/);
+  });
+
+  it("refuses a --types entry that names no event", async () => {
+    await assert.rejects(() => runWait("--types", "iteration_dnoe"), /iteration_dnoe/);
+  });
+
   it("refuses a timeout that is not a number of seconds, naming the value", async () => {
     await assert.rejects(() => waitCommand(["--repo", repo, "--timeout", "soon"], () => undefined, () => undefined, new AbortController().signal), /--timeout needs a number of seconds, got "soon"/);
   });

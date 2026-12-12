@@ -156,12 +156,21 @@ export async function watch(args: string[], out: (line: string) => void, signal:
   const { repoRoot, workflowPath, workflowFlag, rest } = locate(args);
   const runDir = await runDirFor(repoRoot, workflowFlag);
   const workflow = await loadWorkflow(workflowPath, false);
-  const types = requiredValue(rest, "--types", "a comma-separated list of event names");
-  const wake = types === null ? workflow.wake : parseWatchTypes(types);
+  const wake = wakeTypesOf(rest, workflow);
   await followLines(`${runDir.path}/events.jsonl`, (line) => {
     const event = parseLine(line);
     if (event !== null && shouldWake(event, wake)) out(line);
   }, { fromStart: rest.includes("--from-start"), pollMs: 1000, signal });
+}
+
+/**
+ * The events `watch` and `wait` wake for: those `--types a,b` names, else the workflow's wake list.
+ *
+ * @example wakeTypesOf(["--types", "needs_answer,iteration_done"], workflow) // => ["needs_answer", "iteration_done"]
+ */
+function wakeTypesOf(rest: string[], workflow: Workflow): readonly EventName[] {
+  const types = requiredValue(rest, "--types", "a comma-separated list of event names");
+  return types === null ? workflow.wake : parseWatchTypes(types);
 }
 
 /** Validates `--types a,b` against the event registry so typos and retired event names fail fast. */
@@ -193,9 +202,10 @@ export async function waitCommand(args: string[], out: (line: string) => void, s
   const journal = `${runDir.path}/events.jsonl`;
   const cursorPath = `${runDir.path}/wait.cursor`;
   const start = (await readWaitCursor(cursorPath)) ?? (await sizeOf(journal));
+  const wake = wakeTypesOf(rest, workflow);
   const wanted = (line: string): boolean => {
     const event = parseLine(line);
-    return event !== null && shouldWake(event, workflow.wake);
+    return event !== null && shouldWake(event, wake);
   };
   const found = await nextWantedLine(journal, start, wanted, { timeoutMs: seconds * 1000, pollMs: 1000, signal });
   await writeWaitCursor(cursorPath, found.offset);
