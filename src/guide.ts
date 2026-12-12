@@ -74,6 +74,8 @@ function steps(repo: string): string[] {
     `     autopilot wait --repo ${repo}`,
     "   Exit 0: stdout is one JSON event; go to step 3. Exit 124 with no stdout: 270 s passed and nothing needs",
     "   you; call it again at once and say nothing. Consecutive calls lose no event.",
+    "   The first wait after step 1 adds --from-now: status and pending gave the state, and a cursor an earlier",
+    "   session left would replay old events.",
     `   An agent that can run a background command runs \`autopilot wait --repo ${repo} --timeout 7000\` that way,`,
     "   so it is woken once per event, or after about two hours with none, and never in between. A Monitor on",
     `   \`autopilot watch --repo ${repo}\` expires every 30 minutes and wakes you each time, mostly to find nothing.`,

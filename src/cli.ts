@@ -20,7 +20,7 @@ usage: autopilot <command> [--repo <dir>] ...
   status             what runs, what waits, what finished
   pending            the questions and replies still waiting, as JSON
   watch [--types a,b]  print, as JSON lines, the events an orchestrator must act on
-  wait [--timeout s] [--types a,b]  print the next such event and return (exit 124 after --timeout s, default 270)
+  wait [--timeout s] [--types a,b] [--from-now]  print the next such event and return (exit 124 after --timeout s, default 270)
   answer <id> [--why <reason>] <label>...   --why is journaled, never sent to the worker
   reply <id> [--why <reason>] <text>        --why is journaled, never sent to the worker
   use <harness> [--model <id>] [--effort <value>] | use --reset

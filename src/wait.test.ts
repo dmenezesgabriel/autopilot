@@ -170,6 +170,19 @@ describe("autopilot wait: one call per wake-up", () => {
     assert.match(lines[0] ?? "", /"type":"iteration_done"/);
   });
 
+  it("starts at the end of the journal with --from-now, whatever cursor an earlier session left", async () => {
+    // 2026-12-12: switching to `wait`, two orchestrators found cursors left by an earlier use, weeks behind;
+    // the first call returned a 2026-11-29 event and would have replayed the rest one per turn.
+    await writeFile(join(repo, ".autopilot-run/wait.cursor"), "0");
+
+    const fresh = await runWait("--from-now");
+    await appendFile(journal, event("needs_answer", { id: "q5", questions: [] }));
+    const next = await runWait();
+
+    assert.equal(fresh.code, 124);
+    assert.match(next.lines[0] ?? "", /"id":"q5"/);
+  });
+
   it("refuses a --types entry that names no event", async () => {
     await assert.rejects(() => runWait("--types", "iteration_dnoe"), /iteration_dnoe/);
   });

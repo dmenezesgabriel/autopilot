@@ -201,7 +201,10 @@ export async function waitCommand(args: string[], out: (line: string) => void, s
   const seconds = parseSeconds(requiredValue(rest, "--timeout", "a number of seconds"));
   const journal = `${runDir.path}/events.jsonl`;
   const cursorPath = `${runDir.path}/wait.cursor`;
-  const start = (await readWaitCursor(cursorPath)) ?? (await sizeOf(journal));
+  // --from-now is for the first wait of a session that just read status and pending: a cursor an earlier
+  // session left can be weeks behind (2026-12-12, two orchestrators), and replaying from it is old news.
+  const saved = rest.includes("--from-now") ? null : await readWaitCursor(cursorPath);
+  const start = saved ?? (await sizeOf(journal));
   const wake = wakeTypesOf(rest, workflow);
   const wanted = (line: string): boolean => {
     const event = parseLine(line);
