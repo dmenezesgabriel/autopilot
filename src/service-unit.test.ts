@@ -7,6 +7,7 @@ const INPUT: UnitInput = {
   command: ["/home/u/.nvm/versions/node/v24/bin/node", "/home/u/repos/autopilot/dist/cli.js"],
   home: "/home/u",
   runArguments: ["--agent", "devin"],
+  callerPath: "",
 };
 
 describe("renderUnit", () => {
@@ -18,6 +19,24 @@ describe("renderUnit", () => {
       /^ExecStart=\/home\/u\/\.nvm\/versions\/node\/v24\/bin\/node \/home\/u\/repos\/autopilot\/dist\/cli\.js run --repo \/home\/u\/repos\/app --agent devin$/m,
     );
     assert.match(unit, /^Environment=PATH=\/home\/u\/\.nvm\/versions\/node\/v24\/bin:\/home\/u\/\.local\/bin:\/home\/u\/\.opencode\/bin:/m);
+  });
+
+  it("carries the installing shell's PATH after its own entries, so the repository's own tools resolve", () => {
+    // one repository, 2026-12-11: pnpm lives in ~/.local/share/pnpm, which the fixed list lacked, so every pnpm gate
+    // in a unit from \`service install\` would fail; the loops ran under systemd-run with the caller's PATH.
+    const unit = renderUnit({ ...INPUT, callerPath: "/home/u/.local/share/pnpm:/usr/bin:relative/bin::/home/u/.local/bin:/opt/sdk/platform-tools" });
+
+    const path = /^Environment=PATH=(.*)$/m.exec(unit)?.[1] ?? "";
+    assert.deepEqual(path.split(":"), [
+      "/home/u/.nvm/versions/node/v24/bin",
+      "/home/u/.local/bin",
+      "/home/u/.opencode/bin",
+      "/home/u/.local/share/pnpm",
+      "/opt/sdk/platform-tools",
+      "/usr/local/bin",
+      "/usr/bin",
+      "/bin",
+    ]);
   });
 
   it("restarts a crash or a kill but never the loop's own circuit-breaker halt", () => {

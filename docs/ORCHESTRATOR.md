@@ -17,7 +17,7 @@ systemctl --user daemon-reload && systemctl --user enable --now autopilot-<repo>
 nohup autopilot run --repo <repo> > /dev/null 2>&1 &
 ```
 
-Start it from a shell whose PATH has `claude-agent-acp` (or add `--agent-command <absolute path>`); the generated unit puts node's own directory and `~/.local/bin` on PATH. Then, in the Claude session (auto mode):
+Start it from a shell whose PATH has `claude-agent-acp` (or add `--agent-command <absolute path>`); the generated unit puts node's own directory, `~/.local/bin` and `~/.opencode/bin` on PATH, then every absolute entry of the installing shell's PATH, so run `service install` from a shell where the repository's own gate tools (pnpm, adb) resolve. Then, in the Claude session (auto mode):
 
 ```
 /goal The loop in <repo> reported backlog_exhausted or stop, or it reported loop_halted and I looked at why. Until then: keep `autopilot wait --repo <repo> --timeout 7000` running as a background command and run it again after each event, answer every needs_answer and needs_reply per the repository's policy, push-notify me on the events marked ESCALATE, and report each iteration_done with its commit. Stop after 40 iterations.

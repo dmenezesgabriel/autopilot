@@ -337,7 +337,7 @@ async function report({ context, repoRoot, argv }: CtlInvocation): Promise<strin
 
 /** The unit for a repository, built from where this checkout lives and which node runs it. */
 export async function service(action: string, repoRoot: string, runArguments: string[]): Promise<string> {
-  const unit = renderUnit({ repoRoot, command: selfCommand(), home: homedir(), runArguments });
+  const unit = renderUnit({ repoRoot, command: selfCommand(), home: homedir(), runArguments, callerPath: process.env["PATH"] ?? "" });
   if (action === "print") return unit;
   if (action !== "install") throw new Error(`ctl service takes print or install, got ${JSON.stringify(action)}`);
   const dir = join(homedir(), ".config/systemd/user");

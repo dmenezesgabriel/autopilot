@@ -8,6 +8,8 @@ export type UnitInput = {
   home: string;
   /** Extra `run.ts` flags, such as `--agent devin --model swe-2-high`. */
   runArguments: string[];
+  /** The PATH of the shell that installs the unit: where the repository's own tools (pnpm, adb) were found. */
+  callerPath: string;
 };
 
 export const unitNameFor = (repoRoot: string): string => `autopilot-${basename(repoRoot)}.service`;
@@ -53,16 +55,17 @@ export function renderUnit(input: UnitInput): string {
   ].join("\n");
 }
 
-/** The node that runs the loop holds `claude-agent-acp`; `~/.local/bin` holds `cam`, `devin`, `agy`; `~/.opencode/bin` holds `opencode`. */
+const SYSTEM_PATH = ["/usr/local/bin", "/usr/bin", "/bin"];
+
+/**
+ * The node that runs the loop holds `claude-agent-acp`; `~/.local/bin` holds `cam`, `devin`, `agy`;
+ * `~/.opencode/bin` holds `opencode`. Then the installing shell's own absolute entries, because no fixed
+ * list knows a repository's gate tools (pnpm in `~/.local/share/pnpm` was missing for one), then the system.
+ */
 function pathFor(input: UnitInput): string {
-  return [
-    dirname(input.command[0] as string),
-    join(input.home, ".local/bin"),
-    join(input.home, ".opencode/bin"),
-    "/usr/local/bin",
-    "/usr/bin",
-    "/bin",
-  ].join(":");
+  const own = [dirname(input.command[0] as string), join(input.home, ".local/bin"), join(input.home, ".opencode/bin")];
+  const caller = input.callerPath.split(":").filter((entry) => entry.startsWith("/"));
+  return [...new Set([...own, ...caller.filter((entry) => !SYSTEM_PATH.includes(entry)), ...SYSTEM_PATH])].join(":");
 }
 
 function quote(word: string): string {
