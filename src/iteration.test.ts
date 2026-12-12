@@ -37,6 +37,26 @@ describe("runIteration plan follow-up", () => {
     assert.equal(outcome.kind, "done");
   });
 
+  it("carries a planning command's exit on the approval too when the declined exit ends the turn cancelled", async () => {
+    // claude-agent-acp ends the turn `cancelled` on the loop's decline; the report must ride there as well.
+    const { deps, agent, events } = build((parts) => [
+      () => {
+        parts.ledger.apply({ type: "background_started", shellId: "c1", command: "ls docs", toolCallId: null, rawCommand: null, auto: false, outputPath: null });
+        parts.ledger.apply({ type: "background_exited", shellId: "c1", exitCode: 2 });
+        return declinesPlanExit(parts)();
+      },
+      commitsInBypass(parts),
+    ]);
+    deps.planFollowUp = FOLLOW_UP;
+
+    const outcome = await runIteration(deps);
+
+    assert.equal(agent.promptTexts().length, 2);
+    assert.ok(!events.map((e) => e.type).includes("awaiting_work"));
+    assert.match(agent.promptTexts()[1] ?? "", /create hi\.txt\n\nThe background command `ls docs` exited with code 2\.$/);
+    assert.equal(outcome.kind, "done");
+  });
+
   it("approves a declined plan at once and tells the agent how its planning command ended", async () => {
     // devin swe-2-high, 2026-12-11: the exit was unreported, the loop held the plan for it and the
     // agent re-sent its plan exit; the exit's report rides on the approval instead of a turn of its own.
@@ -286,6 +306,21 @@ describe("runIteration backlog postcondition", () => {
     assert.match(agent.promptTexts()[1] ?? "", /no row marked as the next one/);
     assert.equal(events.filter((event) => event.type === "next_row_reminded").length, 1);
     assert.equal(outcome.kind, "done");
+  });
+
+  it("finishes as before when the backlog cannot be read at the finish, leaving it to the next preflight", async () => {
+    // A worker that renames or deletes the backlog file in its commit: preflight already holds the loop
+    // on an unreadable backlog and reports why; the finish must not throw out of the iteration over it.
+    const { deps, askReply, events } = build((parts) => [commitsInBypass(parts)]);
+    deps.nextRow = async () => {
+      throw new Error("backlog file /repo/docs/backlog.md not found");
+    };
+
+    const outcome = await runIteration(deps);
+
+    assert.equal(outcome.kind, "done");
+    assert.equal(askReply.calls.length, 0);
+    assert.equal(events.filter((event) => event.type === "next_row_reminded").length, 0);
   });
 
   it("finishes without asking when the backlog still names a next row", async () => {

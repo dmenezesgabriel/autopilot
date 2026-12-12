@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { runLoop, shipRow, typesOf, type LoopCase, type LoopResult } from "./testing/loop-harness.ts";
+import { GIT_AUTHOR, runLoop, shipRow, typesOf, type LoopCase, type LoopResult } from "./testing/loop-harness.ts";
 
 /**
  * What an operator or an orchestrating agent does to a loop that is running, and what happens to a loop
@@ -218,6 +218,30 @@ describe("`autopilot stop`", () => {
     assert.equal(result.exitCode, 0);
     assert.deepEqual(result.commits, ["ship R-1"]);
     assert.equal(typesOf(result).at(-1), "stop");
+  });
+});
+
+describe("a ship commit that renames the backlog", () => {
+  it("finishes the iteration, holds the next start on the unreadable backlog with the reason, and still stops", async () => {
+    // The finish reads the backlog for its next-row postcondition; a read that throws there ended the loop
+    // with nothing in the journal, so no orchestrator was woken (found 2026-12-12, before any loop hit it).
+    const result = await run({
+      workflow: "",
+      sessions: [{ plan: "Ship R-1.", work: `git mv docs/backlog.md docs/old-backlog.md; echo R-1 > R-1.txt; git add -A; git ${GIT_AUTHOR} commit -q -m "ship R-1"` }],
+      files: ONE_ROW,
+      // preflight rechecks once a minute, so the stop lands within that
+      timeoutMs: 120_000,
+      during: async (live) => {
+        const wait = await live.waitForEvent("preflight_wait");
+        assert.match(String(wait["reason"]), /the backlog could not be read: backlog file .*docs\/backlog\.md not found/);
+        await live.cli("stop");
+      },
+    });
+
+    assert.equal(result.exitCode, 0);
+    assert.deepEqual(result.commits, ["ship R-1"]);
+    assert.ok(typesOf(result).includes("iteration_done"));
+    assert.ok(!typesOf(result).includes("next_row_reminded"));
   });
 });
 

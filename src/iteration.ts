@@ -211,7 +211,12 @@ function roundsAfter(rounds: Rounds, decision: Decision): Rounds {
  */
 async function nextRowLost(deps: IterationDeps, turn: { commitsMade: boolean; rounds: Rounds }): Promise<boolean> {
   if (!deps.nextRow || !turn.commitsMade || turn.rounds.nextRowReminded) return false;
-  return (await deps.nextRow()) === null;
+  // A backlog the commit renamed or deleted cannot be read: that is no lost marker, and the next
+  // preflight holds the loop on it and says why. Thrown from here it would end the loop unjournaled.
+  return deps.nextRow().then(
+    (row) => row === null,
+    () => false,
+  );
 }
 
 /** What {@link decide} sees after a turn: the ledger's reading of the agent, the repository's state, and this iteration's counts. */
