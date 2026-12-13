@@ -22,7 +22,8 @@ To hand it to another machine, `npm pack` makes a `autopilot-<version>.tgz` that
 ```sh
 cd path/to/your-repo
 autopilot init                # writes a starter autopilot.yaml (or copy one from examples/)
-autopilot validate            # says what it will do
+autopilot schema              # lists every customizable key, default, and reload timing (--json: JSON Schema)
+autopilot validate            # checks autopilot.yaml and summarizes it (--resolved prints explicit merged YAML)
 autopilot simulate            # replays this repository's journal through it, running nothing
 autopilot run --harness devin   # starts the loop; or, as a service that survives reboots:
 autopilot service install --harness devin
@@ -34,7 +35,7 @@ Every command takes `--repo <dir>` (default: the current directory) and finds th
 | Command | Does |
 | --- | --- |
 | `run [flags]` | start the loop (`--harness --model --effort --agent-command --prompt --workflow --run-dir --plan-follow-up`; flags override the workflow, one field at a time) |
-| `init`, `validate`, `doctor`, `events`, `simulate` | write, check, diagnose host/repo readiness, list events, and replay a workflow |
+| `init`, `schema [--json]`, `validate [--resolved\|--json]`, `doctor`, `events`, `simulate` | write a starter config, inspect every key/default or JSON Schema, check or render resolved config, diagnose readiness, list events, and replay a workflow |
 | `guide` | the orchestrator's brief for this repository: commands with the path filled in, the events that wake it and what each needs, the rules, where to keep notes |
 | `ps [--all] [--json]` | fleet-wide live view of active workers across directories (PID, repo, row, harness/model/effort/mode, context window %, compactions, and active/last tool); `--all` includes stopped systemd units |
 | `status`, `pending`, `watch`, `wait` | what runs and waits; the open questions as JSON; JSON lines for the events an orchestrator must act on; the next such event, one call per wake-up |
@@ -53,13 +54,29 @@ Every command takes `--repo <dir>` (default: the current directory) and finds th
 ## The workflow in one view
 
 ```yaml
-backlog: { marker: "**open ← next" }
-plan: { follow_up: "/engineering-mode" }
+version: 1
+backlog: { source: markdown, file: docs/backlog.md, marker: "**open ← next" }
+plan:
+  stages:
+    plan: {}
+    execute: { after: plan, send: "/engineering-mode" }
 rules: ["Never end your turn to wait for the host; start the job as a background command."]
 preflight:
+  host_check: true
+  memory_stall_pct: 5
+  min_free_gb: 1
   wrappers: [{ program: jobq, ignore_args: [--status] }]
   leftover: [{ match: '\b(vite|vitest)\b' }]
 limits: { probe: cam }
+finish:
+  max_retries: 2
+  checks:
+    - name: doc-drift
+      command: ["python3", "scripts/check-docs.py", "--rev", "{{head}}"]
+session:
+  guards:
+    - name: browser-cleanup
+      restore: "playwright-cli close-all >/dev/null 2>&1 || true; rm -rf .playwright-cli"
 on:
   needs_reply:
     - when: { why: no_commit, lastMessage: { matches: "[Ww]ait" } }
@@ -70,7 +87,7 @@ on:
     - do: { run: ./scripts/page-me.sh }
 ```
 
-`examples/` holds four complete workflows to copy from: a minimal one, one with guardrails and handlers, one that fails over between harnesses, and one for a repository whose work is not a markdown table.
+`examples/` holds six complete workflows to copy from: a minimal one, one with guardrails and handlers, one with pre-finish invariants and crash-safe session guards, one that fails over between harnesses, one that chains two models of one harness, and one for a repository whose work is not a markdown table. `schema/autopilot.v1.schema.json` (also printed by `autopilot schema --json`) provides JSON Schema Draft 2020-12 autocomplete and inline validation in editors.
 
 ## Layout
 

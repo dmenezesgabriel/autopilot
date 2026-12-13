@@ -14,6 +14,7 @@ import { parsePlanStages } from "./plan-stages.ts";
 import type { LimitProbeKind } from "./limit-probe.ts";
 import { parseFinishConfig, type FinishConfig } from "./finish-checks.ts";
 import { parseSessionGuards, type SessionGuard } from "./session-guards.ts";
+import { WORKFLOW_DEFAULTS } from "./workflow-defaults.ts";
 
 /** A process a finished session leaves behind: its command line matches `match` and, when given, `alsoMatch` too. */
 export type LeftoverRule = { match: RegExp; alsoMatch: RegExp | null };
@@ -27,6 +28,8 @@ export type LeftoverRule = { match: RegExp; alsoMatch: RegExp | null };
 export type Workflow = {
   /** The schema version the file declared; always {@link WORKFLOW_SCHEMA_VERSION}, since a file of another version is refused. */
   schemaVersion: number;
+  /** Base workflow files merged underneath this file via `extends:` (in merge order). */
+  extends: string[];
   prompt: string;
   runDir: string;
   /** Where the next row comes from; exactly one source, chosen by `backlog.source`. */
@@ -80,12 +83,12 @@ export type Backlog =
  * one written for a later schema that happens to omit it. It changes only when a key is renamed or removed or its
  * meaning changes; a new optional key does not change it.
  */
-export const WORKFLOW_SCHEMA_VERSION = 1;
+export const WORKFLOW_SCHEMA_VERSION = WORKFLOW_DEFAULTS.schemaVersion;
 
-export const DEFAULT_WORKFLOW_FILE = "autopilot.yaml";
+export const DEFAULT_WORKFLOW_FILE = WORKFLOW_DEFAULTS.file;
 
-const DEFAULT_RUN_DIR_NAME = ".autopilot-run";
-const TOP_KEYS = [
+const DEFAULT_RUN_DIR_NAME = WORKFLOW_DEFAULTS.runDir;
+export const WORKFLOW_TOP_KEYS = [
   "version",
   "prompt",
   "run_dir",
@@ -128,17 +131,18 @@ export function parseWorkflow(source: string, name: string): Workflow {
   return parseWorkflowObject(asObject(readYaml(source, name) ?? {}, name), name);
 }
 
-function parseWorkflowObject(raw: Obj, name: string): Workflow {
-  onlyKeys(raw, TOP_KEYS, name);
+function parseWorkflowObject(raw: Obj, name: string, extendedFrom?: string[]): Workflow {
+  onlyKeys(raw, WORKFLOW_TOP_KEYS, name);
   const schemaVersion = checkedSchemaVersion(raw, name);
-  lines(raw, "extends", name);
+  const declaredExtends = lines(raw, "extends", name);
   const plan = section(raw, "plan", ["follow_up", "stages"], name);
   const preflight = section(raw, "preflight", ["leftover", "wrappers", "reap_ignore", "host_check", "memory_stall_pct", "min_free_gb"], name);
   const limits = section(raw, "limits", ["probe", "fallback"], name);
   const harnesses = harnessTable(raw, name);
   return {
     schemaVersion,
-    prompt: text(raw, "prompt", name, "prompt-execution.md"),
+    extends: extendedFrom ?? declaredExtends,
+    prompt: text(raw, "prompt", name, WORKFLOW_DEFAULTS.prompt),
     runDir: text(raw, "run_dir", name, DEFAULT_RUN_DIR_NAME),
     backlog: parseBacklog(raw, name),
     harness: harnessName(raw["harness"] ?? null, `${name}.harness`),
@@ -150,10 +154,10 @@ function parseWorkflowObject(raw: Obj, name: string): Workflow {
     env: parseEnvMap(raw["env"], `${name}.env`),
     leftover: { rules: patternRules(preflight, "leftover", name), wrappers: wrapperRules(preflight, name) },
     reapIgnore: patternRules(preflight, "reap_ignore", name),
-    hostCheck: bool(preflight, "host_check", `${name}.preflight`, true),
+    hostCheck: bool(preflight, "host_check", `${name}.preflight`, WORKFLOW_DEFAULTS.preflight.hostCheck),
     memoryStallPct: stallLimit(preflight, `${name}.preflight`),
     minFreeGb: diskLimit(preflight, `${name}.preflight`),
-    limitProbe: oneOf(limits, "probe", `${name}.limits`, ["cam", "none"], "none"),
+    limitProbe: oneOf(limits, "probe", `${name}.limits`, ["cam", "none"], WORKFLOW_DEFAULTS.limits.probe),
     fallback: parseFallback(limits, harnesses, name),
     wake: wakeEvents(raw, name),
     handlers: parseHandlersAt(raw, name),
@@ -197,7 +201,7 @@ function section(raw: Obj, key: string, allowed: readonly string[], name: string
 }
 
 const BACKLOG_KEYS = { markdown: ["file", "marker"], command: ["command", "timeout_seconds"] } as const;
-const DEFAULT_COMMAND_TIMEOUT_SECONDS = 30;
+const DEFAULT_COMMAND_TIMEOUT_SECONDS = WORKFLOW_DEFAULTS.backlog.commandTimeoutSeconds;
 
 /**
  * The `backlog:` section: `source` (default `markdown`) says which keys are meaningful. A key that belongs to
@@ -206,7 +210,7 @@ const DEFAULT_COMMAND_TIMEOUT_SECONDS = 30;
 function parseBacklog(raw: Obj, name: string): Backlog {
   const where = `${name}.backlog`;
   const obj = asObject(raw["backlog"] ?? {}, where);
-  const source = oneOf(obj, "source", where, ["markdown", "command"], "markdown");
+  const source = oneOf(obj, "source", where, ["markdown", "command"], WORKFLOW_DEFAULTS.backlog.source);
   const otherSource = source === "markdown" ? "command" : "markdown";
   const stray = BACKLOG_KEYS[otherSource].find((key) => key in obj);
   if (stray !== undefined) {
@@ -214,7 +218,11 @@ function parseBacklog(raw: Obj, name: string): Backlog {
   }
   onlyKeys(obj, ["source", ...BACKLOG_KEYS[source]], where);
   if (source === "markdown") {
-    return { source, file: text(obj, "file", where, "docs/backlog.md"), marker: text(obj, "marker", where, "← next") };
+    return {
+      source,
+      file: text(obj, "file", where, WORKFLOW_DEFAULTS.backlog.file),
+      marker: text(obj, "marker", where, WORKFLOW_DEFAULTS.backlog.marker),
+    };
   }
   return { source, command: requiredCommand(obj, where), timeoutMs: positiveSeconds(obj, where) * 1000 };
 }
@@ -226,8 +234,8 @@ function requiredCommand(obj: Obj, where: string): string | string[] {
   return fail(`${where}.command`, "a shell text or a non-empty argument list", command);
 }
 
-const DEFAULT_MEMORY_STALL_PCT = 5;
-const DEFAULT_MIN_FREE_GB = 1;
+const DEFAULT_MEMORY_STALL_PCT = WORKFLOW_DEFAULTS.preflight.memoryStallPct;
+const DEFAULT_MIN_FREE_GB = WORKFLOW_DEFAULTS.preflight.minFreeGb;
 
 /** `preflight.memory_stall_pct`: a share of the last minute, 0 to 100. */
 function stallLimit(preflight: Obj, where: string): number {
@@ -314,8 +322,8 @@ function parseFallback(limits: Obj, harnesses: Record<string, HarnessSettings>, 
       fail(`${where}.chain[${at}]`, "a choice no later entry repeats", element);
     }
   }
-  const minWait = minutes(obj, "min_wait_minutes", where, 10);
-  const retryAfter = minutes(obj, "retry_after_minutes", where, 30);
+  const minWait = minutes(obj, "min_wait_minutes", where, WORKFLOW_DEFAULTS.limits.fallback.minWaitMinutes);
+  const retryAfter = minutes(obj, "retry_after_minutes", where, WORKFLOW_DEFAULTS.limits.fallback.retryAfterMinutes);
   return { minWaitMs: minWait * MINUTES, retryAfterMs: retryAfter * MINUTES, chain };
 }
 
@@ -489,41 +497,46 @@ function mergeWorkflowObjects(base: Obj, child: Obj): Obj {
   return merged;
 }
 
-async function readMergedRawWorkflow(filePath: string, trail: Set<string>): Promise<Obj> {
+async function readMergedRawWorkflow(filePath: string, trail: Set<string>): Promise<{ raw: Obj; extendedFrom: string[] }> {
   const abs = resolve(filePath);
   if (trail.has(abs)) {
     throw new Error(`${filePath}: extends cycle detected (${[...trail, abs].join(" -> ")})`);
   }
   trail.add(abs);
   const raw = asObject(readYaml(await readFile(abs, "utf8"), filePath) ?? {}, filePath);
-  onlyKeys(raw, TOP_KEYS, filePath);
+  onlyKeys(raw, WORKFLOW_TOP_KEYS, filePath);
   checkedSchemaVersion(raw, filePath);
   const bases = lines(raw, "extends", filePath);
   let acc: Obj = {};
+  const extendedFrom: string[] = [];
   for (const ref of bases) {
     const basePath = resolveRefPath(ref, abs);
-    let baseRaw: Obj;
+    let base: { raw: Obj; extendedFrom: string[] };
     try {
-      baseRaw = await readMergedRawWorkflow(basePath, new Set(trail));
+      base = await readMergedRawWorkflow(basePath, new Set(trail));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
         throw new Error(`${filePath}.extends: base workflow ${JSON.stringify(ref)} does not exist (${basePath})`);
       }
       throw error;
     }
-    acc = mergeWorkflowObjects(acc, baseRaw);
+    extendedFrom.push(...base.extendedFrom, ref);
+    acc = mergeWorkflowObjects(acc, base.raw);
   }
   // Keep rules_files resolved relative to the file that declared them!
   const ownRulesFiles = lines(raw, "rules_files", filePath).map((ref) => resolveRefPath(ref, abs));
   const ownRaw: Obj = ownRulesFiles.length > 0 ? { ...raw, rules_files: ownRulesFiles } : raw;
-  return bases.length === 0 ? ownRaw : mergeWorkflowObjects(acc, ownRaw);
+  return {
+    raw: bases.length === 0 ? ownRaw : mergeWorkflowObjects(acc, ownRaw),
+    extendedFrom,
+  };
 }
 
 /** Reads the file at `path`, resolving any `extends:` bases and loading `rules_files:` into `rules`. */
 export async function loadWorkflow(path: string, required: boolean): Promise<Workflow> {
   try {
-    const merged = await readMergedRawWorkflow(path, new Set());
-    const workflow = parseWorkflowObject(merged, path);
+    const { raw: merged, extendedFrom } = await readMergedRawWorkflow(path, new Set());
+    const workflow = parseWorkflowObject(merged, path, extendedFrom);
     if (workflow.rulesFiles.length > 0) {
       const loaded: string[] = [];
       for (const file of workflow.rulesFiles) {

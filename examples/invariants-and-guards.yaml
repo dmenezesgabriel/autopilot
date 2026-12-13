@@ -1,0 +1,93 @@
+# Declarative pre-finish invariants, crash-safe session guards, shared hook env, and explicit defaults.
+# Inspect the effective config at any time with:
+#   autopilot validate --workflow examples/invariants-and-guards.yaml --resolved
+version: 1
+
+# --- Core & Composition -------------------------------------------------------
+# extends: ~/.config/autopilot/base.yaml   # optional shared overlay merged underneath
+prompt: prompt-execution.md
+run_dir: .autopilot-run
+env:
+  CHECK_STRICT: "1"
+
+# --- Backlog ------------------------------------------------------------------
+backlog:
+  source: markdown
+  file: docs/backlog.md
+  marker: "← next"
+
+# --- Harness & Execution Stages -----------------------------------------------
+harness: opencode
+harnesses:
+  opencode:
+    model: opencode/deepseek-v4.1-flash-free
+    effort: high
+    modes: { execute: build }
+  devin:
+    model: swe-2-high
+    modes: { execute: bypass }
+
+plan:
+  stages:
+    plan: {}
+    execute:
+      after: plan
+      send: "Carry out the approved plan and commit with a clean tree."
+
+# --- Standing Rules -----------------------------------------------------------
+# rules_files: [docs/loop-rules.md]        # optional external markdown files prepended each iteration
+rules:
+  - "Run the project test suite before every commit."
+
+# --- Preflight & Host Safety --------------------------------------------------
+preflight:
+  host_check: true
+  memory_stall_pct: 5
+  min_free_gb: 1
+  leftover:
+    - match: '\b(vite|vitest|playwright)\b'
+  reap_ignore:
+    - { match: '\badb\b', also_match: 'fork-server' }
+
+# --- Limits & Fallback --------------------------------------------------------
+limits:
+  probe: none
+  fallback:
+    min_wait_minutes: 10
+    retry_after_minutes: 30
+    chain:
+      - { harness: opencode, model: opencode/deepseek-v4.1-flash-free, effort: high }
+      - { harness: devin, model: swe-2-high }
+
+# --- Pre-Finish Invariants ----------------------------------------------------
+finish:
+  max_retries: 2
+  checks:
+    - name: doc-drift
+      command: ["python3", "scripts/check-docs.py", "--rev", "{{head}}"]
+      timeout_seconds: 30
+      when_changed:
+        - "^docs/"
+        - "^src/"
+
+# --- Session Guards -----------------------------------------------------------
+session:
+  guards:
+    - name: browser-cleanup
+      restore: "playwright-cli close-all >/dev/null 2>&1 || true; rm -rf .playwright-cli"
+      timeout_seconds: 15
+    - name: device-baseline
+      capture: "./scripts/read-device-baseline.sh"
+      restore: "./scripts/restore-device-baseline.sh"
+      verify: "./scripts/verify-device-baseline.sh"
+      timeout_seconds: 20
+
+# --- Event Handlers -----------------------------------------------------------
+on:
+  iteration_done:
+    - name: review-ship
+      do:
+        - check:
+            command: ["./scripts/review-ship.sh", "{{head}}"]
+            timeout_seconds: 1800
+            retry: { attempts: 2, delay_seconds: 5 }

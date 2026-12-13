@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { validate } from "./workflow-commands.ts";
+import { schemaCommand, validate } from "./workflow-commands.ts";
+import { parseWorkflow } from "./workflow.ts";
 
 describe("autopilot validate: what it says of a file and of the next session", () => {
   let repo = "";
@@ -36,5 +37,59 @@ describe("autopilot validate: what it says of a file and of the next session", (
 
     assert.match(said, /devin: model swe-2-high, effort default, execute mode bypass \(the harness's own\)/);
     assert.match(said, /claude: model default, effort default, execute mode acceptEdits\)/);
+  });
+
+  it("surfaces explicit preflight defaults, finish/session state, and extends provenance", async () => {
+    await writeFile(join(repo, "base.yaml"), "version: 1\nenv: { BASE_KEY: '1' }\n");
+    await writeFile(join(repo, "autopilot.yaml"), "version: 1\nextends: base.yaml\n");
+
+    const said = await validate(["--repo", repo]);
+
+    assert.match(said, /extends: base\.yaml/);
+    assert.match(said, /env: BASE_KEY/);
+    assert.match(said, /preflight: host_check on \(memory stall 5%, min free 1 GiB\), 0 leftover, 0 wrappers, 0 reap_ignore; limit probe none/);
+    assert.match(said, /finish: none \(max retries 2\); session guards: none/);
+  });
+
+  it("supports --resolved (explicit merged YAML) and --json (structured resolved config)", async () => {
+    await writeFile(join(repo, "base.yaml"), "version: 1\nrules: ['Base rule.']\n");
+    await writeFile(join(repo, "autopilot.yaml"), "version: 1\nextends: base.yaml\nharness: opencode\n");
+
+    const resolvedYaml = await validate(["--repo", repo, "--resolved"]);
+    assert.match(resolvedYaml, /# Merged extends: base\.yaml/);
+    const reparsed = parseWorkflow(resolvedYaml, "resolved.yaml");
+    assert.equal(reparsed.harness, "opencode");
+    assert.equal(reparsed.hostCheck, true);
+    assert.equal(reparsed.memoryStallPct, 5);
+    assert.equal(reparsed.minFreeGb, 1);
+    assert.deepEqual(reparsed.rules, ["Base rule."]);
+
+    const asJson = JSON.parse(await validate(["--repo", repo, "--json"])) as {
+      schemaVersion: number;
+      extends: string[];
+      resolved: { harness: string; preflight: { host_check: boolean; memory_stall_pct: number; min_free_gb: number } };
+    };
+    assert.equal(asJson.schemaVersion, 1);
+    assert.deepEqual(asJson.extends, ["base.yaml"]);
+    assert.equal(asJson.resolved.harness, "opencode");
+    assert.equal(asJson.resolved.preflight.host_check, true);
+    assert.equal(asJson.resolved.preflight.memory_stall_pct, 5);
+    assert.equal(asJson.resolved.preflight.min_free_gb, 1);
+
+    await assert.rejects(() => validate(["--repo", repo, "--resolved", "--json"]), /either --resolved or --json/);
+    await assert.rejects(() => validate(["--repo", repo, "--bogus"]), /unknown argument/);
+  });
+
+  it("exposes schemaCommand in human and --json JSON Schema formats", () => {
+    const human = schemaCommand([]);
+    assert.match(human, /autopilot\.yaml schema \(version 1\)/);
+    assert.match(human, /preflight\.memory_stall_pct/);
+
+    const parsed = JSON.parse(schemaCommand(["--json"])) as { $schema: string; properties: Record<string, unknown> };
+    assert.equal(parsed.$schema, "https://json-schema.org/draft/2020-12/schema");
+    assert.ok("finish" in parsed.properties);
+    assert.ok("session" in parsed.properties);
+
+    assert.throws(() => schemaCommand(["--bogus"]), /unknown argument/);
   });
 });

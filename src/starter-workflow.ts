@@ -1,55 +1,117 @@
-/** What `autopilot init` writes: every key at its default, and the handler forms as comments to uncomment. */
-export const STARTER_WORKFLOW = `# autopilot.yaml: how autopilot drives this repository.
-# Read again at the start of every iteration, so an edit takes effect without a restart.
-# \`autopilot validate\` checks it; \`autopilot events\` lists the events a handler can name;
-# \`autopilot simulate\` replays the journal through it before you trust it.
-version: 1                         # the schema this file is written for; required
+import { WORKFLOW_DEFAULTS } from "./workflow-defaults.ts";
 
-prompt: prompt-execution.md        # the instructions every session is given
-run_dir: .autopilot-run            # journal and transcripts (read at start only); git must ignore it
+const D = WORKFLOW_DEFAULTS;
 
+/**
+ * What `autopilot init` writes: every customizable section in semantic order with built-in defaults
+ * stated explicitly, and opt-in features shown as clean comments ready to uncomment.
+ */
+export const STARTER_WORKFLOW = `# autopilot.yaml: declarative configuration for how autopilot drives this repository.
+# Every key except \`run_dir\` reloads at the start of each iteration (no loop restart needed).
+#
+# Discover & verify:
+#   autopilot schema                 list every key, type, default, and reload timing
+#   autopilot schema --json          emit JSON Schema (Draft 2020-12) for editor autocomplete
+#   autopilot validate --resolved    print your effective config with extends merged and defaults explicit
+#   autopilot events                 list every event and field available to wake: and on:
+#   autopilot simulate               replay the journal through this file without running actions
+#   autopilot guide                  orchestrator brief for this repository
+#
+# Editor autocomplete (yaml-language-server):
+#   # yaml-language-server: $schema=./path/to/autopilot/schema/autopilot.v1.schema.json
+
+# --- Core & Composition -------------------------------------------------------
+version: ${D.schemaVersion}                         # required schema version
+# extends:                         # optional base YAML file(s) merged underneath this file (~ or relative)
+#   - ~/.config/autopilot/base.yaml
+prompt: ${D.prompt}        # instructions attached to every session's opening turn
+run_dir: ${D.runDir}            # journal, transcripts, orders (startup-only); git must ignore it
+env: {}                            # default env vars passed to every on:/finish:/session: hook
+#  REVIEW_MODEL: fast
+
+# --- Backlog ------------------------------------------------------------------
 backlog:
-  source: markdown                 # markdown | command: where the next row comes from
-  file: docs/backlog.md
-  marker: "← next"                 # the table row carrying this text is the next one
+  source: ${D.backlog.source}                 # markdown | command: where the next work row comes from
+  file: ${D.backlog.file}            # markdown only: table file scanned for backlog.marker
+  marker: ${JSON.stringify(D.backlog.marker)}                 # markdown only: table row carrying this text is next
+  # source: command                # command only: first stdout line is the next row id
+  # command: "ls todo | head -1"
+  # timeout_seconds: ${D.backlog.commandTimeoutSeconds}
 
-# harness: claude                  # claude | devin | opencode | agy: the program that drives sessions
-# harnesses:                       # each harness's own settings; a flag or "autopilot use" overrides one field
-#   claude: { model: sonnet, effort: high, modes: { execute: bypassPermissions } }
-#   devin: { model: swe-2-high, command: devin, modes: { execute: bypass } }
-#   opencode: { model: opencode/deepseek-v4.1-flash-free, modes: { execute: build } }   # modes.execute left out: that harness's own default
-#   agy: { model: gemini-4-hydrogen, effort: high, modes: { execute: default } }
+# --- Harness & Execution Stages -----------------------------------------------
+# harness: ${D.harness}                  # claude | devin | opencode | agy (default when unset: ${D.harness})
+# harnesses:                       # per-harness defaults; CLI flags and \`autopilot use\` override one field at a time
+#   claude:   { model: sonnet, effort: high, command: claude-agent-acp, modes: { execute: bypassPermissions } }
+#   devin:    { model: swe-2-high, command: devin, modes: { execute: bypass } }
+#   opencode: { model: opencode/deepseek-v4.1-flash-free, command: opencode, modes: { execute: build } }
+#   agy:      { model: gemini-4-hydrogen, effort: high, command: agy, modes: { execute: default } }
 
-# Every session starts in plan mode; once the plan is approved the session switches to its harness's
-# execute mode (harnesses.<name>.modes.execute) and is sent "send". The order is fixed: execute is after plan.
+# Every session starts in read-only plan mode. When approved, it switches to harnesses.<name>.modes.execute
+# and receives \`execute.send\` together with the plan.
 # plan:
-#   stages: { plan: {}, execute: { after: plan, send: "/engineering-mode choose the most suitable skills for this plan, then carry it out" } }
+#   stages:
+#     plan: {}
+#     execute:
+#       after: plan
+#       send: "/engineering-mode choose the most suitable skills for this plan, then carry it out"
 
-# Lines stated to every session after the prompt file.
-rules: []
+# --- Standing Rules -----------------------------------------------------------
+rules_files: []                    # external markdown/text files re-read every iteration and prepended to rules
+#  - docs/loop-rules.md
+rules: []                          # standing rule lines stated to every session after the prompt file
 #  - "Never end your turn to wait for the host; start the job as a background command."
 
+# --- Preflight & Host Safety --------------------------------------------------
 preflight:
-  host_check: true                 # a busy host holds a new session back
-  memory_stall_pct: 5              # ... while tasks stall for memory more than this % of the last minute (0: any stall)
-  min_free_gb: 1                   # ... while free disk space on the run dir's volume is below this many GiB (0: off)
-  wrappers: []                     # programs that wrap a queued or running job, which a new session waits for
-  #  - program: my-job-queue       # its file name, run directly or as a script by a shell
-  #    ignore_args: [--status]     # first arguments that print and exit
+  host_check: ${D.preflight.hostCheck}                 # hold a new session while host load, memory stall, or disk is unsafe
+  memory_stall_pct: ${D.preflight.memoryStallPct}              # hold while kernel memory PSI some avg60 exceeds this % (0: any stall)
+  min_free_gb: ${D.preflight.minFreeGb}                   # minimum free GiB on run_dir volume and /tmp (0: off)
+  wrappers: []                     # external job-queue wrapper programs a new session waits for
+  #  - program: my-job-queue       # executable basename (direct or run via a shell)
+  #    ignore_args: [--status]     # leading arguments that inspect and exit without queuing work
   #    hint: "my-job-queue cancel {{pid}} ends it"
-  leftover: []                     # processes a finished session leaves, which a new one waits for
+  leftover: []                     # processes left in the repo that a new session waits to exit
   #  - match: '\\b(vite|vitest)\\b'
   #  - { match: '\\bchrome\\b', also_match: '--headless' }
+  reap_ignore: []                  # shared host daemons exempted from end-of-session reaping
+  #  - { match: '\\badb\\b', also_match: 'fork-server' }
 
+# --- Limits & Fallback --------------------------------------------------------
 limits:
-  probe: none                      # cam: end a Claude limit wait as soon as an account is usable
+  probe: ${D.limits.probe}                      # none | cam: end a Claude limit wait as soon as an account is usable
+  # fallback:                      # rotate through choices on waits longer than min_wait_minutes
+  #   min_wait_minutes: ${D.limits.fallback.minWaitMinutes}         # shorter waits sleep on the current choice
+  #   retry_after_minutes: ${D.limits.fallback.retryAfterMinutes}      # base backoff when no reset time is given or switch is refused
+  #   chain:                       # at least two distinct choices, in priority order
+  #     - { harness: opencode, model: opencode/deepseek-v4.1-flash-free, effort: high }
+  #     - { harness: devin, model: swe-2-high }
 
-# wake:                            # events a watching orchestrator is woken for
+# --- Pre-Finish Invariants ----------------------------------------------------
+# Fast deterministic checks run after a clean commit and before iteration_done while the session can still fix them.
+finish:
+  max_retries: ${D.finish.maxRetries}                   # max in-session reminder turns before emitting finish_check_unresolved
+  checks: []                       # exit 0 passes; exit 1 sends findings back to the worker
+  #  - name: doc-drift
+  #    command: ["python3", "scripts/check-docs.py", "--rev", "{{head}}"]
+  #    timeout_seconds: ${D.finish.timeoutSeconds}
+  #    when_changed: ["^docs/"]
+
+# --- Session Guards -----------------------------------------------------------
+# Crash-safe host/device baseline capture, restore, and drift verification around every session.
+session:
+  guards: []                       # each guard declares at least restore or verify (default timeout ${D.session.guardTimeoutSeconds}s)
+  #  - name: browser-cleanup
+  #    restore: "playwright-cli close-all >/dev/null 2>&1 || true; rm -rf .playwright-cli"
+  #    timeout_seconds: ${D.session.guardTimeoutSeconds}
+
+# --- Orchestrator Wake & Event Handlers ---------------------------------------
+# wake:                            # events that wake \`autopilot watch\`/\`wait\` (omit for the default escalation set)
 #   - needs_answer
 #   - needs_reply
+#   - loop_halted
 
-# What happens at each event. The first handler of an event whose \`when\` holds runs its \`do\` list.
-# Fields of an event: \`autopilot events\`. Actions: answer, reply, run, use, stop, yield.
+# Event handlers. Decision actions (answer, reply, yield) are first-match; side effects (run, check, use, stop) fan out.
+# Conditions support field matchers plus \`not:\` and \`any:\`. Run/check default timeout: ${D.handlers.runTimeoutSeconds}s (retry: ${D.handlers.retryAttempts} attempt, ${D.handlers.retryDelaySeconds}s delay).
 on: {}
 #  needs_reply:
 #    - name: dont-wait
@@ -63,7 +125,7 @@ on: {}
 #  iteration_done:
 #    - do: { run: ["./scripts/notify.sh", "committed {{head}}"] }
 #  loop_halted:
-#    - do: { run: ./scripts/page-me.sh }        # the event is in AUTOPILOT_EVENT and on stdin as JSON
+#    - do: { run: ./scripts/page-me.sh }        # event is in AUTOPILOT_EVENT and on stdin as JSON
 #  rate_limited:
 #    - name: fail-over
 #      when: { wakeAt: { exists: true } }

@@ -14,6 +14,7 @@ import { STARTER_WORKFLOW } from "./starter-workflow.ts";
 import { readWaitCursor, nextWantedLine, writeWaitCursor } from "./wait.ts";
 import { followLines, shouldWake, sizeOf } from "./watch.ts";
 import { DEFAULT_WORKFLOW_FILE, executeModeOf, loadWorkflow, type Workflow } from "./workflow.ts";
+import { buildWorkflowJsonSchema, formatWorkflowSchema, renderResolvedWorkflowYaml, resolvedWorkflowObject } from "./workflow-schema.ts";
 import { summarizeJournal } from "./journal-summary.ts";
 import { formatDoctorReport, runDoctor } from "./doctor.ts";
 import { formatPs, listWorkers } from "./ps.ts";
@@ -30,13 +31,42 @@ function locate(args: string[]): Located {
   return { repoRoot, workflowPath: resolve(repoRoot, named ?? DEFAULT_WORKFLOW_FILE), workflowFlag: named, rest: left };
 }
 
-/** `autopilot validate`: reads the workflow and says what it will do. */
+/** `autopilot validate`: reads the workflow and says what it will do (`--resolved` prints explicit YAML; `--json` prints structured JSON). */
 export async function validate(args: string[]): Promise<string> {
-  const { repoRoot, workflowPath } = locate(args);
+  const { repoRoot, workflowPath, rest } = locate(args);
+  const resolved = rest.includes("--resolved");
+  const json = rest.includes("--json");
+  const stray = rest.filter((flag) => flag !== "--resolved" && flag !== "--json");
+  if (stray.length > 0) throw new Error(`validate: unknown argument ${JSON.stringify(stray[0])}`);
+  if (resolved && json) throw new Error("validate: use either --resolved or --json, not both");
   const workflow = await loadWorkflow(workflowPath, true);
+  if (resolved) return renderResolvedWorkflowYaml(workflow, workflowPath);
   const warning = await runDirWarning(repoRoot, workflow.runDir);
   const next = await describeNextSession(runDirOf(repoRoot, workflow), workflow);
+  if (json) {
+    return JSON.stringify(
+      {
+        workflowPath,
+        schemaVersion: workflow.schemaVersion,
+        extends: workflow.extends,
+        rulesFiles: workflow.rulesFiles,
+        resolved: resolvedWorkflowObject(workflow),
+        nextSession: next.map((line) => line.trimStart()),
+        ...(warning === null ? {} : { warning: warning.trimStart() }),
+      },
+      null,
+      2,
+    );
+  }
   return [`${workflowPath}: ok (schema version ${workflow.schemaVersion})`, ...describeWorkflow(workflow), ...next.map((line) => `  ${line.trimStart()}`), ...(warning === null ? [] : [warning])].join("\n");
+}
+
+/** `autopilot schema`: lists every customizable autopilot.yaml key and default (`--json` emits JSON Schema Draft 2020-12). */
+export function schemaCommand(args: string[]): string {
+  const json = args.includes("--json");
+  const stray = args.filter((flag) => flag !== "--json");
+  if (stray.length > 0) throw new Error(`schema: unknown argument ${JSON.stringify(stray[0])}`);
+  return json ? JSON.stringify(buildWorkflowJsonSchema(), null, 2) : formatWorkflowSchema();
 }
 
 /** `autopilot doctor`: runs ordered preflight diagnostics for a repository and returns text + exit code. */
@@ -78,16 +108,24 @@ function describeWorkflow(workflow: Workflow): string[] {
   const counts = new Map<string, number>();
   for (const handler of workflow.handlers) counts.set(handler.event, (counts.get(handler.event) ?? 0) + 1);
   const handlers = [...counts].map(([event, n]) => `${event} ${n}`).join(", ") || "none";
-  const extra = [
-    ...(workflow.finish.checks.length > 0 ? [`  finish: ${workflow.finish.checks.length} checks (max retries ${workflow.finish.maxRetries})`] : []),
-    ...(workflow.sessionGuards.length > 0 ? [`  session guards: ${workflow.sessionGuards.map((g) => g.name).join(", ")}`] : []),
-  ];
+  const envKeys = Object.keys(workflow.env);
+  const rulesText = workflow.rulesFiles.length > 0
+    ? `${workflow.rules.length} rule lines (${workflow.rulesFiles.length} rules_files)`
+    : `${workflow.rules.length} rule lines`;
+  const finishText = workflow.finish.checks.length > 0
+    ? `${workflow.finish.checks.length} checks (max retries ${workflow.finish.maxRetries})`
+    : `none (max retries ${workflow.finish.maxRetries})`;
+  const guardsText = workflow.sessionGuards.length > 0
+    ? workflow.sessionGuards.map((g) => g.name).join(", ")
+    : "none";
   return [
+    ...(workflow.extends.length > 0 ? [`  extends: ${workflow.extends.join(" -> ")}`] : []),
     `  prompt ${workflow.prompt}; run dir ${workflow.runDir}; backlog ${describeBacklog(workflow)}`,
-    `  harness ${workflow.harness ?? "claude (default)"}${harnessSummary(workflow)}; plan follow-up ${workflow.planFollowUp ?? "none"}; ${workflow.rules.length} rule lines`,
-    `  preflight: ${workflow.leftover.rules.length} leftover rules, ${workflow.leftover.wrappers.length} wrapper rules; limit probe ${workflow.limitProbe}`,
+    ...(envKeys.length > 0 ? [`  env: ${envKeys.join(", ")}`] : []),
+    `  harness ${workflow.harness ?? "claude (default)"}${harnessSummary(workflow)}; plan follow-up ${workflow.planFollowUp ?? "none"}; ${rulesText}`,
+    `  preflight: host_check ${workflow.hostCheck ? "on" : "off"} (memory stall ${workflow.memoryStallPct}%, min free ${workflow.minFreeGb} GiB), ${workflow.leftover.rules.length} leftover, ${workflow.leftover.wrappers.length} wrappers, ${workflow.reapIgnore.length} reap_ignore; limit probe ${workflow.limitProbe}`,
     `  fallback: ${describeFallback(workflow)}`,
-    ...extra,
+    `  finish: ${finishText}; session guards: ${guardsText}`,
     `  handlers: ${handlers}`,
     `  wake: ${workflow.wake.join(", ")}`,
   ];

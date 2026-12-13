@@ -9,7 +9,7 @@ const NAMES = readdirSync(DIR).filter((file) => file.endsWith(".yaml")).map((fil
 
 describe("the shipped examples", () => {
   it("are there, so a repository has something to start from", () => {
-    assert.deepEqual(NAMES.sort(), ["command-backlog", "devin-chain", "failover", "guardrails", "minimal"]);
+    assert.deepEqual(NAMES.sort(), ["command-backlog", "devin-chain", "failover", "guardrails", "invariants-and-guards", "minimal"]);
   });
 
   it("each read without error, so a typo in one never ships", async () => {
@@ -69,5 +69,18 @@ describe("the command-backlog example", () => {
 
     assert.deepEqual(workflow.backlog, { source: "command", command: "ls todo | head -1", timeoutMs: 30_000 });
     assert.equal(workflow.hostCheck, false);
+  });
+});
+
+describe("the invariants-and-guards example", () => {
+  it("declares pre-finish checks, crash-safe session guards, reap exemptions, and explicit defaults", async () => {
+    const workflow = await load("invariants-and-guards");
+
+    assert.deepEqual(workflow.env, { CHECK_STRICT: "1" });
+    assert.equal(workflow.finish.maxRetries, 2);
+    assert.deepEqual(workflow.finish.checks.map((c) => c.name), ["doc-drift"]);
+    assert.deepEqual(workflow.sessionGuards.map((g) => g.name), ["browser-cleanup", "device-baseline"]);
+    assert.equal(workflow.reapIgnore.length, 1);
+    assert.equal(workflow.handlers[0]?.name, "review-ship");
   });
 });

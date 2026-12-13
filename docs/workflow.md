@@ -1,6 +1,6 @@
 # Writing a workflow
 
-A repository tells autopilot what to do in one file, `autopilot.yaml` at its root (`--workflow <file>` names another). `autopilot init` writes a starter; `autopilot validate` reads yours and says what it will do; `autopilot events` lists every event a handler can name with the fields it can read; `autopilot simulate` replays the repository's own journal through the workflow, running nothing, before you trust it.
+A repository tells autopilot what to do in one file, `autopilot.yaml` at its root (`--workflow <file>` names another). `autopilot init` writes a starter with explicit defaults; `autopilot schema` lists every customizable key, default, and reload timing (`autopilot schema --json` emits JSON Schema Draft 2020-12, also shipped at `schema/autopilot.v1.schema.json` for editor autocomplete); `autopilot validate` checks yours and summarizes it (`--resolved` prints the merged effective YAML with every default filled in, `--json` prints structured JSON); `autopilot events` lists every event a handler can name with the fields it can read; `autopilot simulate` replays the repository's own journal through the workflow, running nothing, before you trust it.
 
 The file is read again at the start of every iteration, so an edit takes effect on the next session with no restart. A file that no longer reads keeps the previous workflow and is journaled as `workflow_invalid`: a typo must not stop a loop that is working. Only `run_dir` is read once, because a running loop cannot move its journal.
 
@@ -17,55 +17,94 @@ Every key but `version` is optional. An unknown key, a value of the wrong shape,
 The version changes only when a key is renamed or removed, or when what a key means changes. Adding an optional key does not change it, so a file written today keeps reading as new optional keys arrive. When a version 2 exists, this autopilot's release notes will say what moved, and `autopilot validate` prints the version a file declares: `ok (schema version 1)`.
 
 ```yaml
+# yaml-language-server: $schema=./path/to/autopilot/schema/autopilot.v1.schema.json
+
+# --- Core & Composition -------------------------------------------------------
 version: 1
 extends: ~/.config/autopilot/base.yaml   # optional base YAML file(s) merged underneath this file
-prompt: prompt-execution.md      # instructions attached to each session's opening prompt
-run_dir: .autopilot-run          # journal and agent transcripts (read at start only); add it to .gitignore
-env:                             # default env vars passed to every `run`/`check` hook
+prompt: prompt-execution.md      # instructions attached to each session's opening prompt (default: prompt-execution.md)
+run_dir: .autopilot-run          # journal and agent transcripts (startup-only; default: .autopilot-run); add to .gitignore
+env:                             # default env vars passed to every `on:`/`finish:`/`session:` hook (default: {})
   REVIEW_MODEL: fast
+
+# --- Backlog ------------------------------------------------------------------
 backlog:
-  source: markdown               # markdown | command: where the next row comes from
-  file: docs/backlog.md          # markdown only
-  marker: "← next"               # markdown only: the table row (a line starting with |) carrying this text is next
+  source: markdown               # markdown | command (default: markdown)
+  file: docs/backlog.md          # markdown only (default: docs/backlog.md)
+  marker: "← next"               # markdown only: table row starting with | carrying this text is next (default: "← next")
   # source: command              # instead: a command prints the next row's id
   # command: "ls todo | head -1" # command only: a shell text or an argument list
-  # timeout_seconds: 30          # command only: default 30
-harness: claude                  # which harness drives sessions; see "Harness, model, effort and command"
+  # timeout_seconds: 30          # command only (default: 30)
+
+# --- Harness & Execution Stages -----------------------------------------------
+harness: claude                  # claude | devin | opencode | agy (default when unset: claude)
 harnesses:
-  claude: { model: sonnet, effort: high, command: claude-agent-acp }
-plan:                                            # every session starts in plan mode, and ends it as follows
+  claude: { model: sonnet, effort: high, command: claude-agent-acp, modes: { execute: bypassPermissions } }
+plan:                            # every session starts in plan mode, and ends it as follows
   stages:
-    plan: {}                                     # the read-only stage; nothing to set
+    plan: {}                     # the read-only stage; nothing to set
     execute: { after: plan, send: "/engineering-mode pick the skills that fit the plan, then carry it out" }
-                                                 # switches to harnesses.<name>.modes.execute, then sends this with the plan
-rules_files:                     # external markdown/text files re-read into `rules` each iteration
+                                 # switches to harnesses.<name>.modes.execute, then sends this with the plan
+
+# --- Standing Rules -----------------------------------------------------------
+rules_files:                     # external markdown/text files re-read into `rules` each iteration (default: [])
   - docs/loop-rules.md
-rules:                           # lines stated to every session after the prompt
+rules:                           # lines stated to every session after the prompt (default: [])
   - "..."
+
+# --- Preflight & Host Safety --------------------------------------------------
 preflight:
-  host_check: true               # a busy host (load above the cores, tasks stalled for memory) holds a session back
-  memory_stall_pct: 5            # the memory stall that counts as busy: % of the last minute (0 holds on any stall)
-  min_free_gb: 1                 # minimum free GiB on run_dir and /tmp before starting a session (0 disables)
-  wrappers:                      # a program that wraps a job that is queued or running (a job queue)
+  host_check: true               # hold a new session while host load, memory stall, or disk is unsafe (default: true)
+  memory_stall_pct: 5            # kernel memory PSI some avg60 threshold in % (default: 5; 0 holds on any stall)
+  min_free_gb: 1                 # minimum free GiB on run_dir and /tmp before starting a session (default: 1; 0 disables)
+  wrappers:                      # a program that wraps a job that is queued or running (default: [])
     - program: jobq              # file name, run directly or as the script a shell runs
       ignore_args: [--status]    # first arguments that print and exit and queue nothing
-      hint: "`jobq cancel {{dir}}-{{pid}}` ends it"   # optional; {{pid}} and {{dir}} (the working directory's name) are filled in
-  leftover:                      # processes a finished session leaves; a new session waits, never kills
+      hint: "`jobq cancel {{dir}}-{{pid}}` ends it"   # optional; {{pid}} and {{dir}} are filled in
+  leftover:                      # processes a finished session leaves; a new session waits, never kills (default: [])
     - match: '\b(vite|vitest)\b'
     - { match: '\bchrome\b', also_match: '--headless' }   # both must match
-  reap_ignore:                   # shared host daemons exempted from end-of-session reaping
+  reap_ignore:                   # shared host daemons exempted from end-of-session reaping (default: [])
     - { match: '\badb\b', also_match: 'fork-server' }
+
+# --- Limits & Fallback --------------------------------------------------------
 limits:
-  probe: cam                     # none | cam, see below
-  fallback:                      # the choices a long limit rotates through, in priority order
-    min_wait_minutes: 10         # a shorter wait is slept off inside the session instead (default 10)
-    retry_after_minutes: 30      # a limit that names no reset time is tried again after this (default 30)
-    chain:                       # at least two, no repeats
+  probe: cam                     # none | cam (default: none)
+  fallback:                      # choices a long limit rotates through, in priority order (default: none)
+    min_wait_minutes: 10         # shorter waits sleep inside the session (default: 10)
+    retry_after_minutes: 30      # base backoff when no reset time is given or switch is refused (default: 30)
+    chain:                       # at least two distinct choices
       - { harness: claude }      # model and effort left out come from harnesses.<harness>
       - { harness: devin, model: swe-2-high }
-wake: [needs_answer, needs_reply, loop_halted]   # what `watch` wakes an orchestrator for
-on: { ... }                      # handlers, below
+
+# --- Pre-Finish Invariants ----------------------------------------------------
+finish:
+  max_retries: 2                 # max in-session reminder turns before finish_check_unresolved (default: 2)
+  checks:                        # fast deterministic checks run before iteration_done (default: [])
+    - name: doc-drift
+      command: ["python3", "scripts/check-docs.py", "--rev", "{{head}}"]
+      timeout_seconds: 30        # default: 30
+      when_changed: ["^docs/"]   # optional path regexes against startHead..HEAD (default: [] = always)
+
+# --- Session Guards -----------------------------------------------------------
+session:
+  guards:                        # crash-safe capture/restore/verify guards around sessions (default: [])
+    - name: browser-cleanup
+      restore: "playwright-cli close-all >/dev/null 2>&1 || true; rm -rf .playwright-cli"
+      timeout_seconds: 15        # default: 15
+
+# --- Orchestrator Wake & Event Handlers ---------------------------------------
+wake: [needs_answer, needs_reply, loop_halted]   # default: all decision/escalation events (`autopilot events`)
+on: { ... }                      # handlers, below (default: {}; run/check timeout default: 60s)
 ```
+
+### Discovering defaults & inspecting effective config
+
+Every customizable option has one authoritative default in code (`src/workflow-defaults.ts`):
+
+- **`autopilot schema`** prints every key grouped by section with its type, built-in default, and reload timing (`per-iteration` vs `startup-only`).
+- **`autopilot schema --json`** emits the standard JSON Schema (Draft 2020-12), also checked in at `schema/autopilot.v1.schema.json`. Add `# yaml-language-server: $schema=...` at the top of `autopilot.yaml` for instant editor autocomplete, hover descriptions, default values, and typo checks.
+- **`autopilot validate --resolved`** merges `extends:` and fills in every built-in default, printing the exact effective YAML the loop will execute (round-trippable). `--json` outputs the same resolved config plus provenance (`extends`, `rulesFiles`, `nextSession`) as JSON.
 
 ### Where the next row comes from
 

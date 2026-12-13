@@ -5,6 +5,7 @@ import { messageOf } from "./error-message.ts";
 import type { LoopEvent } from "./event-registry.ts";
 import { readTextIfPresent } from "./optional-file.ts";
 import { asObject, fail, list, number, onlyKeys, optionalText, text, type Obj } from "./shape.ts";
+import { WORKFLOW_DEFAULTS } from "./workflow-defaults.ts";
 
 /**
  * One crash-safe host or device guard around a session: optional `capture` reads a baseline before the
@@ -36,7 +37,7 @@ export type SessionGuardContext = {
   workflowEnv?: Record<string, string>;
 };
 
-const DEFAULT_GUARD_TIMEOUT_SECONDS = 15;
+const DEFAULT_GUARD_TIMEOUT_SECONDS = WORKFLOW_DEFAULTS.session.guardTimeoutSeconds;
 const SNAPSHOT_FILE = "session-guards.json";
 
 export const snapshotPathFor = (runDir: string): string => join(runDir, SNAPSHOT_FILE);

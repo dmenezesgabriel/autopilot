@@ -2,6 +2,7 @@ import { AGENT_NAMES } from "./agents/index.ts";
 import { parseWhen, placeholdersIn, type Condition } from "./conditions.ts";
 import { EVENTS, isEventName, type EventName } from "./event-registry.ts";
 import { asObject, fail, list, number, onlyKeys, optionalText, regex, text, type Obj } from "./shape.ts";
+import { WORKFLOW_DEFAULTS } from "./workflow-defaults.ts";
 
 /** How a `needs_answer` handler picks each question's option. */
 export type AnswerChoice = "recommended" | "first" | { choose: RegExp };
@@ -65,7 +66,7 @@ export function yieldTemplate(handler: Handler): string | null {
 const ACTIONS = ["answer", "reply", "run", "check", "use", "stop", "yield"] as const;
 /** The one event each of these may be used on: the loop reads their result, so they mean nothing elsewhere. */
 const ONLY_ON: Record<string, EventName> = { answer: "needs_answer", reply: "needs_reply", yield: "rate_limited" };
-const RUN_TIMEOUT_SECONDS = 60;
+const RUN_TIMEOUT_SECONDS = WORKFLOW_DEFAULTS.handlers.runTimeoutSeconds;
 
 /** The `on:` mapping as an ordered list of handlers. */
 export function parseHandlers(raw: unknown): Handler[] {
@@ -153,9 +154,9 @@ function parseRetry(raw: unknown, where: string): RetryPolicy | undefined {
   if (raw === undefined) return undefined;
   const obj = asObject(raw, where);
   onlyKeys(obj, ["attempts", "delay_seconds"], where);
-  const attempts = number(obj, "attempts", where, 1);
+  const attempts = number(obj, "attempts", where, WORKFLOW_DEFAULTS.handlers.retryAttempts);
   if (!Number.isInteger(attempts) || attempts < 1) return fail(`${where}.attempts`, "an integer 1 or above", attempts);
-  const delaySec = number(obj, "delay_seconds", where, 5);
+  const delaySec = number(obj, "delay_seconds", where, WORKFLOW_DEFAULTS.handlers.retryDelaySeconds);
   if (delaySec < 0) return fail(`${where}.delay_seconds`, "a number 0 or above", delaySec);
   return { attempts, delayMs: delaySec * 1000 };
 }

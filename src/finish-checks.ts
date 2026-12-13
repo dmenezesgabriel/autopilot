@@ -4,6 +4,7 @@ import { placeholdersIn, render } from "./conditions.ts";
 import { messageOf } from "./error-message.ts";
 import type { LoopEvent } from "./event-registry.ts";
 import { asObject, fail, lines, list, number, onlyKeys, optionalText, regex, text, type Obj } from "./shape.ts";
+import { WORKFLOW_DEFAULTS } from "./workflow-defaults.ts";
 
 /** One deterministic invariant checked before an iteration finishes, while the live session can still fix it. */
 export type FinishCheck = {
@@ -47,8 +48,8 @@ export type FinishCheckInput = {
   workflowEnv?: Record<string, string>;
 };
 
-const DEFAULT_MAX_RETRIES = 2;
-const DEFAULT_TIMEOUT_SECONDS = 30;
+const DEFAULT_MAX_RETRIES = WORKFLOW_DEFAULTS.finish.maxRetries;
+const DEFAULT_TIMEOUT_SECONDS = WORKFLOW_DEFAULTS.finish.timeoutSeconds;
 const ALLOWED_PLACEHOLDERS = new Set(["head", "start_head", "row", "repo", "run_dir"]);
 
 export const EMPTY_FINISH_CONFIG: FinishConfig = { maxRetries: DEFAULT_MAX_RETRIES, checks: [] };

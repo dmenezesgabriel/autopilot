@@ -26,6 +26,7 @@
   "files": [
     "bin",
     "dist",
+    "schema",
     "examples",
     "docs",
     "README.md",
