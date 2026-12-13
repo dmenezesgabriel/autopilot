@@ -1006,6 +1006,29 @@ describe("runIteration operator steer during a wait for background work", () => 
     assert.ok(!events.some((e) => e.type === "turn_steered"));
     assert.match(agent.promptTexts()[1] ?? "", /`pnpm test` exited with code 0/);
   });
+
+  it("carries any already-finished unreported shell exit on the steer prompt so no surprise await_work turn follows", async () => {
+    let steered = false;
+    const { deps, agent, events } = build((parts) => [
+      () => {
+        parts.ledger.apply({ type: "mode_changed", mode: "bypass" });
+        parts.ledger.apply({ type: "background_started", shellId: "done1", command: "pnpm lint", toolCallId: null, rawCommand: null, auto: false, outputPath: null });
+        parts.ledger.apply({ type: "background_started", shellId: "lost2", command: "jobq gate", toolCallId: null, rawCommand: null, auto: false, outputPath: null });
+        parts.ledger.apply({ type: "background_exited", shellId: "done1", exitCode: 1 });
+        return "end_turn";
+      },
+      () => "end_turn",
+      commitsInBypass(parts),
+    ]);
+    deps.pollSteer = async () => (steered ? null : ((steered = true), STEER));
+
+    const outcome = await runIteration(deps);
+
+    assert.equal(outcome.kind, "done");
+    assert.match(agent.promptTexts()[1] ?? "", /The loop no longer waits for `jobq gate`/);
+    assert.match(agent.promptTexts()[1] ?? "", /The background command `pnpm lint` exited with code 1\./);
+    assert.equal(events.filter((e) => e.type === "awaiting_work").length, 1);
+  });
 });
 
 describe("runIteration operator steer", () => {

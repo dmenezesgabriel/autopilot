@@ -495,6 +495,9 @@ function formatWorkerBlock(worker: WorkerSnapshot): string {
   const contextLine = formatContextLine(worker);
   if (contextLine !== null) lines.push(`  context:  ${contextLine}`);
   lines.push(`  doing:    ${worker.activity}`);
+  if (worker.pausedReason !== null && worker.state !== "paused") {
+    lines.push(`  paused:   after this iteration (${worker.pausedReason})`);
+  }
   if (worker.problem !== null) lines.push(`  problem:  ${worker.problem}`);
   return lines.join("\n");
 }
@@ -544,6 +547,11 @@ function formatDuration(ms: number): string {
   return `${hours}h ${minutes % 60}m`;
 }
 
+/** PAUSE holds preflight (between iterations) and freezes open ask timeouts; an in-flight iteration keeps working until it finishes. */
+function isActivelyPaused(paused: boolean, open: OpenIteration | null): boolean {
+  return paused && (open === null || open.pending.length > 0);
+}
+
 function resolveWorkerState(
   alive: boolean,
   loopStatus: string,
@@ -551,7 +559,7 @@ function resolveWorkerState(
   paused: boolean,
 ): WorkerState {
   if (!alive) return loopStatus === "running" ? "dead" : "stopped";
-  if (paused) return "paused";
+  if (isActivelyPaused(paused, open)) return "paused";
   if (open === null) return "idle";
   if (open.pending.length > 0) return "waiting";
   if (open.rateLimitedUntil !== null) return "rate_limited";
@@ -568,7 +576,7 @@ function describeActivity(
   transcript: LiveTranscriptInfo | null,
 ): string {
   if (!alive) return haltReason ? `${loopStatus}: ${haltReason}` : loopStatus;
-  if (pausedReason !== null) return `paused (${pausedReason})`;
+  if (pausedReason !== null && isActivelyPaused(true, open)) return `paused (${pausedReason})`;
   if (open === null) return `between iterations (${finishedCount} finished)`;
   const ask = open.pending[0];
   if (ask !== undefined) {
@@ -712,10 +720,10 @@ function compact(text: string, limit: number): string {
 }
 
 function unquoteSystemdValue(value: string): string {
-  if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-    return value.slice(1, -1);
-  }
-  return value;
+  const unwrapped = (value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))
+    ? value.slice(1, -1)
+    : value;
+  return unwrapped.replaceAll("%%", "%");
 }
 
 function splitShellWords(input: string): string[] {

@@ -447,7 +447,9 @@ async function awaitWork(deps: IterationDeps): Promise<Next> {
   });
   await deps.probeShellExits?.();
   const outcome = await waitForShells(deps);
-  if (typeof outcome === "object") return deliverSteer(deps, outcome, ledger.releaseRunning());
+  if (typeof outcome === "object") {
+    return deliverSteer(deps, outcome, ledger.releaseRunning(), ledger.drainFinishedShells());
+  }
   if (outcome === "ceiling") {
     await deps.emit({
       type: "possibly_hung",
@@ -556,14 +558,22 @@ async function waitForShells(
  *
  * @example await deliverSteer(deps, { text: "run the unit tests instead", why: "tablet unplugged" }, [])
  */
-async function deliverSteer(deps: IterationDeps, steer: SteerRequest, released: readonly string[] = []): Promise<Next> {
+async function deliverSteer(
+  deps: IterationDeps,
+  steer: SteerRequest,
+  released: readonly string[] = [],
+  finished: readonly FinishedShell[] = [],
+): Promise<Next> {
+  const finishedNotice = finished.length === 0 ? "" : `\n\n${describeFinished(finished)}`;
   if (released.length === 0) {
     await deps.emit({ type: "turn_steered", text: steer.text, why: steer.why ?? null });
-    return textPrompt(steer.text);
+    return textPrompt(`${steer.text}${finishedNotice}`);
   }
   await deps.emit({ type: "turn_steered", text: steer.text, why: steer.why ?? null, released: [...released] });
   const list = released.map((command) => `\`${command}\``).join(", ");
-  return textPrompt(`${steer.text}\n\nThe loop no longer waits for ${list}: if it still runs, check it yourself before you rely on its result.`);
+  return textPrompt(
+    `${steer.text}\n\nThe loop no longer waits for ${list}: if it still runs, check it yourself before you rely on its result.${finishedNotice}`,
+  );
 }
 
 /** A null code is a task that was killed: no exit code exists, so none is claimed. */

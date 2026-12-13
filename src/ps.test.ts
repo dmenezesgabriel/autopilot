@@ -212,6 +212,29 @@ describe("inspectWorker and formatPs", () => {
     assert.match(paused.activity, /paused \(checking device\)/);
   });
 
+  it("keeps showing working state and live tool when pause is armed mid-iteration, noting it pauses next", async () => {
+    const now = Date.parse("2026-12-07T22:00:00Z");
+    await writeFile(join(runDir, "events.jsonl"), [
+      { at: "2026-12-07T21:00:00Z", type: "loop_started", pid: process.pid },
+      { at: "2026-12-07T21:10:00Z", type: "iteration_started", row: "SL-84", head: "ccc" },
+      { at: "2026-12-07T21:10:05Z", type: "session_started", sessionId: "sess-2", agent: "opencode", model: "deepseek", effort: "high" },
+    ].map((e) => JSON.stringify(e)).join("\n") + "\n");
+    await writeFile(join(runDir, "acp-2026-12-07T21-10-00.000Z.jsonl"), [
+      frame(now - 2_000, { method: "session/update", params: { update: { sessionUpdate: "tool_call", toolCallId: "c1", title: "Bash", rawInput: { command: "pnpm test" } } } }),
+    ].join("\n"));
+    await writeFile(join(runDir, "PAUSE"), JSON.stringify({ reason: "user asked to pause", at: "2026-12-07T21:12:00Z" }));
+
+    const worker = await inspectWorker(
+      { pid: process.pid, repoRoot: repo, workflowFlag: null, runDirFlag: null, source: "proc" },
+      now,
+    );
+
+    assert.equal(worker.state, "working");
+    assert.equal(worker.pausedReason, "user asked to pause");
+    assert.match(worker.activity, /pnpm test/);
+    assert.match(formatPs([worker]), /paused:\s+after this iteration \(user asked to pause\)/);
+  });
+
   it("formats an empty worker list cleanly", () => {
     assert.match(formatPs([]), /no active autopilot workers/);
     assert.match(formatPs([], { all: true }), /no autopilot workers found/);

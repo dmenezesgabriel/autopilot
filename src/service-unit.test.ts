@@ -62,6 +62,21 @@ describe("renderUnit", () => {
 
     assert.match(unit, /--plan-follow-up "\/engineering-mode tackle this plan:"$/m);
   });
+
+  it("quotes Environment=PATH when callerPath contains spaces and escapes % specifiers across fields", () => {
+    const unit = renderUnit({
+      ...INPUT,
+      repoRoot: "/home/u/my repo 100%",
+      callerPath: "/opt/my tools/bin:/opt/100%work/bin",
+      runArguments: ["--plan-follow-up", "keep 100% pass"],
+    });
+
+    assert.match(unit, /^Description=autopilot loop for my repo 100%%$/m);
+    assert.match(unit, /^WorkingDirectory=\/home\/u\/my repo 100%%$/m);
+    assert.match(unit, /^Environment="PATH=[^"]*\/opt\/my tools\/bin:\/opt\/100%%work\/bin[^"]*"$/m);
+    assert.match(unit, /--repo "\/home\/u\/my repo 100%%"/m);
+    assert.match(unit, /--plan-follow-up "keep 100%% pass"$/m);
+  });
 });
 
 describe("unitNameFor", () => {

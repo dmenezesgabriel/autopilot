@@ -144,21 +144,30 @@ export class ProcfsSessionProcesses implements SessionProcesses {
   }
 
   // A process that ends between readdir and its reads, or belongs to another user, is not the session's.
+  // During Linux execve(), /proc/<pid>/environ transiently returns 0 bytes while cmdline is non-empty
+  // (measured 38/60 times under `setsid sleep`), so a single short retry catches it without slowing kernel threads.
   private async read(pid: number, markEntry: string): Promise<MarkedProcess | null> {
     try {
-      const environ = await this.fs.readFile(`${this.procRoot}/${pid}/environ`);
+      let environ = await this.fs.readFile(`${this.procRoot}/${pid}/environ`);
+      let cmdline: string | null = null;
+      if (environ === "") {
+        cmdline = await this.fs.readFile(`${this.procRoot}/${pid}/cmdline`);
+        if (cmdline === "") return null;
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        environ = await this.fs.readFile(`${this.procRoot}/${pid}/environ`);
+      }
       const vars = environ.split("\0");
       if (!vars.some((variable) => variable.startsWith(markEntry))) return null;
       const keepAlive = vars.some((variable) => variable === `${KEEP_ALIVE_ENV}=1` || variable === `${KEEP_ALIVE_ENV}=true`);
-      const [cmdline, stat] = await Promise.all([
-        this.fs.readFile(`${this.procRoot}/${pid}/cmdline`),
+      const [resolvedCmdline, stat] = await Promise.all([
+        cmdline === null ? this.fs.readFile(`${this.procRoot}/${pid}/cmdline`) : Promise.resolve(cmdline),
         this.fs.readFile(`${this.procRoot}/${pid}/stat`).catch(() => ""),
       ]);
       const parsed = parseStat(stat);
       return {
         pid,
         ...(parsed === null ? {} : { ppid: parsed.ppid }),
-        argv: cmdline.split("\0").filter((word) => word !== ""),
+        argv: resolvedCmdline.split("\0").filter((word) => word !== ""),
         ...(keepAlive ? { keepAlive: true } : {}),
       };
     } catch {

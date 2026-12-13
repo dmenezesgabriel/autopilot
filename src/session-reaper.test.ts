@@ -131,26 +131,60 @@ describe("ProcfsSessionProcesses", () => {
       child.kill("SIGKILL");
     }
   });
+  it("retries once when a real process returns an empty /proc environ during execve while its cmdline is present", async () => {
+    const mark = newSessionMark("/test-exec/.run");
+    let environReads = 0;
+    const fakeProc = {
+      readdir: async () => ["42"],
+      readFile: async (path: string) => {
+        if (path === "/proc/42/environ") {
+          environReads += 1;
+          return environReads === 1 ? "" : `HOME=/u\0${SESSION_MARK}=${mark}\0`;
+        }
+        if (path === "/proc/42/cmdline") return "sleep\u0000300\u0000";
+        if (path === "/proc/42/stat") return "42 (sleep) S 1 42 42 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 100";
+        throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+      },
+    };
+    const found = await new ProcfsSessionProcesses(fakeProc, "/proc").marked(runDirMarks("/test-exec/.run"));
+    assert.equal(environReads, 2);
+    assert.deepEqual(found.map((entry) => entry.pid), [42]);
+  });
+
   it("finds a detached process by its inherited mark after its parent is gone, and ends it", { skip: process.platform !== "linux" }, async () => {
     const mark = newSessionMark("/test/.run");
     // The shell detaches a sleeper and exits at once, as an agent's `nohup ... &` does.
     const shell = spawn("sh", ["-c", "setsid sleep 300 >/dev/null 2>&1 & echo $!"], { env: { ...process.env, [SESSION_MARK]: mark } });
     const pid = await new Promise<number>((resolve) => shell.stdout.once("data", (chunk: Buffer) => resolve(Number(String(chunk).trim()))));
+    await new Promise<void>((resolve) => shell.once("exit", () => resolve()));
     const table = new ProcfsSessionProcesses();
 
-    const found = await table.marked(runDirMarks("/test/.run"));
-    assert.deepEqual(found.map((entry) => entry.pid).filter((each) => each === pid), [pid]);
-    assert.deepEqual(await table.marked(newSessionMark("/test/.run")), [], "another session's mark finds nothing");
+    try {
+      const found = await waitUntilFound(table, runDirMarks("/test/.run"), pid);
+      assert.deepEqual(found.map((entry) => entry.pid).filter((each) => each === pid), [pid]);
+      assert.deepEqual(await table.marked(newSessionMark("/test/.run")), [], "another session's mark finds nothing");
 
-    table.signal(pid, "SIGTERM");
-    await waitUntilGone(table, mark);
-    table.signal(pid, "SIGTERM"); // an ended process is not an error
+      table.signal(pid, "SIGTERM");
+      await waitUntilGone(table, mark);
+      table.signal(pid, "SIGTERM"); // an ended process is not an error
+    } finally {
+      table.signal(pid, "SIGKILL");
+    }
   });
 
   it("finds nothing where there is no /proc", async () => {
     assert.deepEqual(await new ProcfsSessionProcesses(undefined, "/no/such/proc").marked("x"), []);
   });
 });
+
+async function waitUntilFound(table: ProcfsSessionProcesses, prefix: string, pid: number) {
+  for (let tries = 0; tries < 20; tries += 1) {
+    const found = await table.marked(prefix);
+    if (found.some((entry) => entry.pid === pid)) return found;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  return table.marked(prefix);
+}
 
 async function waitUntilGone(table: ProcfsSessionProcesses, mark: string): Promise<void> {
   for (let tries = 0; tries < 100; tries += 1) {

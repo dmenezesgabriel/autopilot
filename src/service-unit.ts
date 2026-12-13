@@ -36,14 +36,14 @@ export function renderUnit(input: UnitInput): string {
   ].join(" ");
   return [
     "[Unit]",
-    `Description=autopilot loop for ${basename(input.repoRoot)}`,
+    `Description=${escapeSpecifier(`autopilot loop for ${basename(input.repoRoot)}`)}`,
     "StartLimitIntervalSec=3600",
     "StartLimitBurst=5",
     "",
     "[Service]",
     "Type=simple",
-    `WorkingDirectory=${input.repoRoot}`,
-    `Environment=PATH=${pathFor(input)}`,
+    `WorkingDirectory=${escapeSpecifier(input.repoRoot)}`,
+    `Environment=${quoteEnv(`PATH=${pathFor(input)}`)}`,
     `ExecStart=${exec}`,
     "Restart=on-failure",
     "RestartSec=30",
@@ -68,6 +68,18 @@ function pathFor(input: UnitInput): string {
   return [...new Set([...own, ...caller.filter((entry) => !SYSTEM_PATH.includes(entry)), ...SYSTEM_PATH])].join(":");
 }
 
+/** Doubles `%` so systemd never treats a literal percent sign in a path or argument as a unit specifier. */
+function escapeSpecifier(text: string): string {
+  return text.replaceAll("%", "%%");
+}
+
+/** Quotes a systemd `Environment=` assignment when it contains whitespace, quotes, or backslashes. */
+function quoteEnv(assignment: string): string {
+  const escaped = escapeSpecifier(assignment);
+  return /[\s"\\]/.test(escaped) ? `"${escaped.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"` : escaped;
+}
+
 function quote(word: string): string {
-  return /^[\w@%+=:,./-]+$/.test(word) ? word : `"${word.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+  const escaped = escapeSpecifier(word);
+  return /^[\w@%+=:,./-]+$/.test(escaped) ? escaped : `"${escaped.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
 }
