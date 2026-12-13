@@ -34,6 +34,7 @@ import { WorkflowMailboxFiles } from "./workflow-hook.ts";
 import { closeDoneOrders } from "./loop-orders.ts";
 import type { LoopEvent } from "./event-registry.ts";
 import { ProcfsSessionProcesses, reapSession, runDirMarks, STARTUP_REAP_TIMING } from "./session-reaper.ts";
+import { defaultSessionGuardPorts, recoverSessionGuards } from "./session-guards.ts";
 import { compressOldTranscripts } from "./transcript-retention.ts";
 
 const MINUTE = 60_000;
@@ -371,6 +372,11 @@ export async function main(argv: string[]): Promise<number> {
       emit: context.emit,
       ignore: context.workflow.reapIgnore,
     });
+    await recoverSessionGuards(
+      context.workflow.sessionGuards,
+      { repoRoot: context.repoRoot, runDir: runDir.path, workflowEnv: context.workflow.env },
+      { ...defaultSessionGuardPorts, emit: context.emit },
+    );
     await compressOldTranscripts(runDir.path).catch(() => {});
     return await runLoop(context, choice);
   } finally {

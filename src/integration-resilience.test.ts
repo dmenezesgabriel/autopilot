@@ -318,3 +318,52 @@ describe("a weekly usage limit", () => {
     assert.deepEqual(result.commits, ["ship R-1"]);
   });
 });
+
+describe("finish.checks and session.guards end-to-end", () => {
+  it("holds iteration_done on a failing finish check until the live session fixes and commits, and restores session guard state", async () => {
+    const hostDir = await mkdtemp(join(tmpdir(), "guard-host-"));
+    scratch.push(hostDir);
+    const sentinel = join(hostDir, "device-setting.txt");
+    await writeFile(sentinel, "rotation=0\n");
+
+    const result = await run({
+      workflow: [
+        "finish:",
+        "  max_retries: 2",
+        "  checks:",
+        "    - name: require-proof",
+        "      command: \"test -f proof.txt || { echo 'missing proof.txt'; exit 1; }\"",
+        "      when_changed: ['^R-1\\.txt$']",
+        "session:",
+        "  guards:",
+        "    - name: device-rotation",
+        `      capture: 'cat "${sentinel}"'`,
+        `      restore: 'printf "%s\\n" "$AUTOPILOT_GUARD_BASELINE" > "${sentinel}"'`,
+        `      verify: 'test "$(cat "${sentinel}")" = "$AUTOPILOT_GUARD_BASELINE" || { echo "rotation drifted"; exit 1; }'`,
+      ].join("\n") + "\n",
+      sessions: [
+        {
+          plan: "Ship R-1.",
+          work: `echo rotation=3 > "${sentinel}"; ${shipRow("R-1", "R-2", "ship R-1")}`,
+          followUpWork: `echo verified > proof.txt; git add proof.txt; git ${GIT_AUTHOR} commit -q -m "add proof for R-1"`,
+        },
+        {
+          plan: "Ship R-2.",
+          work: shipRow("R-2", null, "ship R-2"),
+        },
+      ],
+      files: {
+        "docs/backlog.md": "| Row | State |\n|---|---|\n| `R-1` | open ← next |\n| `R-2` | open |\n",
+      },
+    });
+
+    assert.equal(result.exitCode, 0);
+    assert.deepEqual(result.commits, ["ship R-1", "add proof for R-1", "ship R-2"]);
+    assert.ok(typesOf(result).includes("finish_check_failed"));
+    assert.ok(!typesOf(result).includes("finish_check_unresolved"));
+    assert.ok(typesOf(result).includes("iteration_done"));
+    assert.ok(typesOf(result).includes("session_guard_restored"));
+    assert.ok(!typesOf(result).includes("session_guard_drifted"));
+    assert.equal((await readFile(sentinel, "utf8")).trim(), "rotation=0");
+  });
+});

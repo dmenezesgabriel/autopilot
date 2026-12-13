@@ -334,6 +334,45 @@ describe("runIteration backlog postcondition", () => {
   });
 });
 
+describe("runIteration finish checks", () => {
+  it("reminds the live session when finish checks fail, then finishes once the agent fixes and commits", async () => {
+    let calls = 0;
+    const { deps, agent, events } = build((parts) => [
+      commitsInBypass(parts),
+      () => {
+        parts.git.headSha = "head-fixed";
+        return "end_turn";
+      },
+    ]);
+    deps.checkFinish = async (_startHead, head) => {
+      calls += 1;
+      return head === "head-fixed" ? [] : [{ name: "doc-drift", findings: "error: missing ADR" }];
+    };
+
+    const outcome = await runIteration(deps);
+
+    assert.deepEqual(outcome, { kind: "done", head: "head-fixed" });
+    assert.equal(calls, 2);
+    assert.match(agent.promptTexts()[1] ?? "", /Finish check\(s\) failed[\s\S]*\[doc-drift\]\nerror: missing ADR/);
+    assert.equal(events.filter((e) => e.type === "finish_check_failed").length, 1);
+    assert.equal(events.filter((e) => e.type === "finish_check_unresolved").length, 0);
+  });
+
+  it("emits finish_check_unresolved and finishes once retries are exhausted", async () => {
+    const { deps, events } = build((parts) => [commitsInBypass(parts), () => "end_turn", () => "end_turn"]);
+    deps.finishCheckMaxRetries = 1;
+    deps.checkFinish = async () => [{ name: "gate-receipt", findings: "unit tier missing" }];
+
+    const outcome = await runIteration(deps);
+
+    assert.equal(outcome.kind, "done");
+    assert.equal(events.filter((e) => e.type === "finish_check_failed").length, 1);
+    const unresolved = events.find((e) => e.type === "finish_check_unresolved");
+    assert.deepEqual(unresolved?.["checks"], ["gate-receipt"]);
+    assert.match(String(unresolved?.["findings"]), /unit tier missing/);
+  });
+});
+
 describe("runIteration", () => {
   it("is done when the agent stopped in bypass with a new commit and a clean tree", async () => {
     const { deps, agent } = build((parts) => [commitsInBypass(parts)]);

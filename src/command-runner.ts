@@ -350,3 +350,33 @@ export async function captureFirstLine(command: string | string[], repoRoot: str
   const first = exit.stdoutHead.split("\n")[0]?.trim() ?? "";
   return first === "" ? null : first;
 }
+
+/**
+ * Runs a command in the repository and returns its bounded stdout tail trimmed, rejecting on any non-zero
+ * exit, spawn failure, or timeout. Used by session guards to capture a pre-session baseline snapshot.
+ */
+export async function captureText(
+  command: string | string[],
+  timeoutMs: number,
+  context: RunContext,
+): Promise<string> {
+  const cwd = context.cwd === undefined ? context.repoRoot : resolvePath(context.repoRoot, context.cwd);
+  const env: Record<string, string> = {
+    ...(context.env ?? {}),
+    AUTOPILOT_REPO: context.repoRoot,
+    AUTOPILOT_RUN_DIR: context.runDir,
+  };
+  const exit = zeroExitOf(
+    await runToExit(
+      command,
+      {
+        cwd,
+        env,
+        ...(context.killGraceMs === undefined ? {} : { killGraceMs: context.killGraceMs }),
+        ...(context.fdGraceMs === undefined ? {} : { fdGraceMs: context.fdGraceMs }),
+      },
+      timeoutMs,
+    ),
+  );
+  return exit.stdoutTail.trim();
+}

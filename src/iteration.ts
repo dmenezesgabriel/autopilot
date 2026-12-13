@@ -18,6 +18,7 @@ import type { LimitProbe } from "./limit-probe.ts";
 import type { AgentError, RateLimitVerdict } from "./rate-limit.ts";
 import type { IterationTiming } from "./iteration-timing.ts";
 import { startedDescendants, type TurnCensus, type TurnProcess } from "./turn-census.ts";
+import { formatFinishFailurePrompt, type FinishCheckFailure } from "./finish-checks.ts";
 
 /** The live agent session an iteration drives; `AcpAgent` satisfies it after `newSession`. */
 export interface AgentSession {
@@ -87,6 +88,10 @@ export interface IterationDeps {
   pollSteer?(): Promise<{ text: string; why?: string } | null>;
   /** The backlog's next row as of now, when the iteration began on one; absent, the finish has no backlog postcondition. */
   nextRow?: (() => Promise<string | null>) | null;
+  /** Deterministic pre-finish invariants run before `iteration_done`, while the live session can still fix failures. */
+  checkFinish?: (startHead: string, head: string) => Promise<FinishCheckFailure[]>;
+  /** Maximum in-session reminder turns allowed when `checkFinish` reports failures (default 2). */
+  finishCheckMaxRetries?: number;
 }
 
 /** A session that now runs on another choice of the same harness, context kept. */
@@ -142,6 +147,7 @@ export async function runIteration(
   const headBefore = await git.head();
   let prompt = deps.openingPrompt;
   let rounds: Rounds = { replyRounds: 0, errorRetries: 0, nextRowReminded: false };
+  let finishCheckRetries = 0;
   for (;;) {
     const gone = await probeUp(deps);
     if (gone !== null) return gone;
@@ -175,7 +181,10 @@ export async function runIteration(
     // A turn that crashed has no session left to move: `decide` already chose to crash.
     const chained = limit === null || end.kind === "crashed" ? null : await consultChain(deps, limit);
     rounds = roundsAfter(rounds, decision);
-    const next = chained ?? (await act(deps, decision, head, descendants, steered));
+    const next = chained ?? (await act(deps, decision, headBefore, head, descendants, steered, () => {
+      finishCheckRetries += 1;
+      return finishCheckRetries;
+    }, finishCheckRetries));
     if ("outcome" in next) return next.outcome;
     prompt = withText(next.prompt, await deps.newOrders());
   }
@@ -311,13 +320,16 @@ type SteerRequest = { text: string; why?: string };
 async function act(
   deps: IterationDeps,
   decision: Decision,
+  headBefore: string,
   head: string,
   descendants: readonly TurnProcess[],
   steered: SteerRequest | null,
+  recordFinishRetry: () => number,
+  finishCheckRetries: number,
 ): Promise<Next> {
   switch (decision.do) {
     case "finish":
-      return { outcome: { kind: "done", head } };
+      return finishOrRemind(deps, headBefore, head, finishCheckRetries, recordFinishRetry);
     case "stall":
       return {
         outcome: {
@@ -357,6 +369,29 @@ async function act(
       await deps.clock.sleep(decision.backoffMs);
       return { prompt: CONTINUE };
   }
+}
+
+/** Runs pre-finish invariants before completing the iteration, reminding the live session up to `finishCheckMaxRetries`. */
+async function finishOrRemind(
+  deps: IterationDeps,
+  headBefore: string,
+  head: string,
+  finishCheckRetries: number,
+  recordFinishRetry: () => number,
+): Promise<Next> {
+  if (!deps.checkFinish) return { outcome: { kind: "done", head } };
+  const failures = await deps.checkFinish(headBefore, head);
+  if (failures.length === 0) return { outcome: { kind: "done", head } };
+  const checks = failures.map((failure) => failure.name);
+  const findings = failures.map((failure) => `[${failure.name}]\n${failure.findings}`).join("\n\n");
+  const maxRetries = deps.finishCheckMaxRetries ?? 2;
+  if (finishCheckRetries >= maxRetries) {
+    await deps.emit({ type: "finish_check_unresolved", checks, findings });
+    return { outcome: { kind: "done", head } };
+  }
+  const attempt = recordFinishRetry();
+  await deps.emit({ type: "finish_check_failed", checks, attempt, findings });
+  return textPrompt(formatFinishFailurePrompt(failures));
 }
 
 /**

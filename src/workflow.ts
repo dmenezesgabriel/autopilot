@@ -12,6 +12,8 @@ import { parseHandlers, type Handler } from "./workflow-handlers.ts";
 import { readYaml } from "./yaml-reader.ts";
 import { parsePlanStages } from "./plan-stages.ts";
 import type { LimitProbeKind } from "./limit-probe.ts";
+import { parseFinishConfig, type FinishConfig } from "./finish-checks.ts";
+import { parseSessionGuards, type SessionGuard } from "./session-guards.ts";
 
 /** A process a finished session leaves behind: its command line matches `match` and, when given, `alsoMatch` too. */
 export type LeftoverRule = { match: RegExp; alsoMatch: RegExp | null };
@@ -58,6 +60,10 @@ export type Workflow = {
   /** The events a watching orchestrator is woken for. */
   wake: EventName[];
   handlers: Handler[];
+  /** Deterministic pre-finish checks run before `iteration_done` while the live session can still fix violations. */
+  finish: FinishConfig;
+  /** Crash-safe host/device baseline capture, restore, and verify guards around every session. */
+  sessionGuards: SessionGuard[];
 };
 
 /**
@@ -95,6 +101,8 @@ const TOP_KEYS = [
   "limits",
   "wake",
   "on",
+  "finish",
+  "session",
 ] as const;
 
 /** Parses a YAML `env:` mapping of string keys to string values; empty when omitted. */
@@ -149,6 +157,8 @@ function parseWorkflowObject(raw: Obj, name: string): Workflow {
     fallback: parseFallback(limits, harnesses, name),
     wake: wakeEvents(raw, name),
     handlers: parseHandlersAt(raw, name),
+    finish: parseFinishConfig(raw["finish"], `${name}.finish`, parseEnvMap),
+    sessionGuards: parseSessionGuards(raw["session"], `${name}.session`, parseEnvMap),
   };
 }
 
@@ -426,6 +436,26 @@ function mergeHandlers(base: unknown, child: unknown): Obj {
   return out;
 }
 
+function mergeFinish(base: unknown, child: unknown): Obj {
+  const b = asPlainObj(base);
+  const c = asPlainObj(child);
+  const out: Obj = { ...b, ...c };
+  if (b["checks"] !== undefined || c["checks"] !== undefined) {
+    out["checks"] = [...asLineList(b["checks"]), ...asLineList(c["checks"])];
+  }
+  return out;
+}
+
+function mergeSession(base: unknown, child: unknown): Obj {
+  const b = asPlainObj(base);
+  const c = asPlainObj(child);
+  const out: Obj = { ...b, ...c };
+  if (b["guards"] !== undefined || c["guards"] !== undefined) {
+    out["guards"] = [...asLineList(b["guards"]), ...asLineList(c["guards"])];
+  }
+  return out;
+}
+
 function mergeWorkflowObjects(base: Obj, child: Obj): Obj {
   const merged: Obj = { ...base, ...child };
   delete merged["extends"];
@@ -449,6 +479,12 @@ function mergeWorkflowObjects(base: Obj, child: Obj): Obj {
   }
   if (base["on"] !== undefined || child["on"] !== undefined) {
     merged["on"] = mergeHandlers(base["on"], child["on"]);
+  }
+  if (base["finish"] !== undefined || child["finish"] !== undefined) {
+    merged["finish"] = mergeFinish(base["finish"], child["finish"]);
+  }
+  if (base["session"] !== undefined || child["session"] !== undefined) {
+    merged["session"] = mergeSession(base["session"], child["session"]);
   }
   return merged;
 }

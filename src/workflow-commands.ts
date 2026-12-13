@@ -78,11 +78,16 @@ function describeWorkflow(workflow: Workflow): string[] {
   const counts = new Map<string, number>();
   for (const handler of workflow.handlers) counts.set(handler.event, (counts.get(handler.event) ?? 0) + 1);
   const handlers = [...counts].map(([event, n]) => `${event} ${n}`).join(", ") || "none";
+  const extra = [
+    ...(workflow.finish.checks.length > 0 ? [`  finish: ${workflow.finish.checks.length} checks (max retries ${workflow.finish.maxRetries})`] : []),
+    ...(workflow.sessionGuards.length > 0 ? [`  session guards: ${workflow.sessionGuards.map((g) => g.name).join(", ")}`] : []),
+  ];
   return [
     `  prompt ${workflow.prompt}; run dir ${workflow.runDir}; backlog ${describeBacklog(workflow)}`,
     `  harness ${workflow.harness ?? "claude (default)"}${harnessSummary(workflow)}; plan follow-up ${workflow.planFollowUp ?? "none"}; ${workflow.rules.length} rule lines`,
     `  preflight: ${workflow.leftover.rules.length} leftover rules, ${workflow.leftover.wrappers.length} wrapper rules; limit probe ${workflow.limitProbe}`,
     `  fallback: ${describeFallback(workflow)}`,
+    ...extra,
     `  handlers: ${handlers}`,
     `  wake: ${workflow.wake.join(", ")}`,
   ];

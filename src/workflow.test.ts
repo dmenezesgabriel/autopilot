@@ -373,3 +373,52 @@ describe("executeModeOf", () => {
     assert.deepEqual(executeModeOf(workflow, "devin"), { mode: "bypass", own: true });
   });
 });
+
+describe("finish checks and session guards with extends", () => {
+  it("parses and concatenates finish.checks and session.guards across extends bases", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "wf-invariants-"));
+    try {
+      await writeFile(
+        join(dir, "base.yaml"),
+        [
+          "version: 1",
+          "finish:",
+          "  max_retries: 2",
+          "  checks:",
+          "    - name: doc-drift",
+          "      command: ['python3', 'drift.py', '--rev', '{{head}}']",
+          "session:",
+          "  guards:",
+          "    - name: base-guard",
+          "      restore: 'true'",
+        ].join("\n"),
+      );
+      await writeFile(
+        join(dir, "child.yaml"),
+        [
+          "version: 1",
+          "extends: base.yaml",
+          "finish:",
+          "  max_retries: 3",
+          "  checks:",
+          "    - name: receipt",
+          "      command: 'test -f receipt.json'",
+          "      when_changed: ['^src/']",
+          "session:",
+          "  guards:",
+          "    - name: child-guard",
+          "      capture: 'echo ok'",
+          "      verify: 'test \"$AUTOPILOT_GUARD_BASELINE\" = ok'",
+        ].join("\n"),
+      );
+
+      const workflow = await loadWorkflow(join(dir, "child.yaml"), true);
+
+      assert.equal(workflow.finish.maxRetries, 3);
+      assert.deepEqual(workflow.finish.checks.map((c) => c.name), ["doc-drift", "receipt"]);
+      assert.deepEqual(workflow.sessionGuards.map((g) => g.name), ["base-guard", "child-guard"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

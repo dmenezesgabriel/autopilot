@@ -238,6 +238,41 @@ A `yield` ends the iteration without a commit, so it counts toward the loop's no
 
 For a fixed set of choices to rotate through — with probe-back to the preferred one and coverage of the halt-path limits a `rate_limited` handler never sees — `limits.fallback` above is the built-in form of this, and needs no handler.
 
+## Pre-finish checks (`finish:`)
+
+Fast, deterministic invariants evaluated after the agent commits with a clean tree and before `iteration_done` fires, while the live session still has its full context:
+
+```yaml
+finish:
+  max_retries: 2               # optional, default 2 reminder turns per iteration
+  checks:
+    - name: doc-drift
+      command: ["/usr/bin/python3", "-I", ".agents/skills/find-doc-drift/scripts/find_doc_drift.py", ".", "--rev", "{{head}}", "--min-severity", "error", "--summary"]
+      timeout_seconds: 30      # optional, default 30
+      when_changed:            # optional regex list against `git diff --name-only <startHead>..HEAD`
+        - "^docs/"
+```
+
+Exit `0` passes. Exit `1` sends the trimmed stdout tail back to the same session (`finish_check_failed`) so the agent can fix and commit before finishing; if failures remain after `max_retries`, the loop emits `finish_check_unresolved` (waking the orchestrator) and finishes rather than looping forever. Any other exit or timeout emits `finish_check_error` without crashing the loop. Array elements may use `{{head}}`, `{{start_head}}`, `{{row}}`, `{{repo}}`, and `{{run_dir}}`; every command also receives `AUTOPILOT_START_HEAD`, `AUTOPILOT_HEAD`, `AUTOPILOT_ROW`, `AUTOPILOT_JOURNAL`, `AUTOPILOT_REPO`, and `AUTOPILOT_RUN_DIR`. `finish.checks` concatenates across `extends:` bases.
+
+## Session guards (`session:`)
+
+Crash-safe baseline capture, restoration, and drift verification around every session (run in `finally` after session reaping — even on crashes, halts, limit yields, or `SIGTERM` — and recovered at loop startup if a prior loop died via `SIGKILL`):
+
+```yaml
+session:
+  guards:
+    - name: browser-cleanup
+      restore: "playwright-cli close-all >/dev/null 2>&1 || true; rm -rf .playwright-cli"
+      timeout_seconds: 15
+    - name: device-settings
+      capture: "./scripts/read-device-settings.sh"
+      restore: "./scripts/restore-device-settings.sh"   # reads AUTOPILOT_GUARD_BASELINE
+      verify: "./scripts/verify-device-settings.sh"     # exit 1 emits session_guard_drifted
+```
+
+Each guard must declare at least `restore` or `verify`. Captured baselines are persisted to `<run_dir>/session-guards.json` before `session_started` and removed after teardown. `session.guards` concatenates across `extends:` bases.
+
 ## Trying a workflow on history first
 
 ```sh

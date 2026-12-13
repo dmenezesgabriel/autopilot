@@ -15,6 +15,8 @@ export type SessionScript = {
   question?: { header: string; question: string; options: string[] };
   plan?: string;
   work?: string;
+  /** Runs once on the next working turn after `work` (e.g. fixing a finish-check failure in the same session). */
+  followUpWork?: string;
   silentFirstTurn?: string;
   /** The working turn never ends, so a test can kill the loop while the session is open. */
   hold?: boolean;

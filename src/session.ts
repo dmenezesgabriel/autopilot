@@ -29,6 +29,8 @@ import { newSessionMark, ProcfsSessionProcesses, REAP_TIMING, reapSession, SESSI
 import { MarkedTurnCensus } from "./turn-census.ts";
 import { compressOldTranscripts } from "./transcript-retention.ts";
 import { executeModeOf } from "./workflow.ts";
+import { evaluateFinishChecks, runFinishCheckCommand } from "./finish-checks.ts";
+import { captureSessionGuards, defaultSessionGuardPorts, teardownSessionGuards } from "./session-guards.ts";
 
 const BACKGROUND_POLL_MS = 10_000;
 
@@ -278,6 +280,28 @@ async function iterationDepsOf(
     ignoreTurnProcess: choice.profile.ignoreTurnProcess,
     pollSteer: () => context.runDir.takeSteer(),
     nextRow: row === undefined ? null : () => nextRowOf(context),
+    ...(context.workflow.finish.checks.length === 0
+      ? {}
+      : {
+          finishCheckMaxRetries: context.workflow.finish.maxRetries,
+          checkFinish: (startHead: string, head: string) =>
+            evaluateFinishChecks(
+              context.workflow.finish.checks,
+              {
+                repoRoot: context.repoRoot,
+                runDir: context.runDir.path,
+                startHead,
+                head,
+                ...(row === undefined ? {} : { row }),
+                workflowEnv: context.workflow.env,
+              },
+              {
+                changedFiles: (from, to) => context.git.changedFiles(from, to),
+                runCheck: runFinishCheckCommand,
+                emit: context.emit,
+              },
+            ),
+        }),
   };
 }
 
@@ -306,6 +330,9 @@ export async function runSession(
   choice: SessionChoice,
   row?: string,
 ): Promise<IterationOutcome> {
+  const guardPorts = { ...defaultSessionGuardPorts, emit: context.emit };
+  const guardContext = { repoRoot: context.repoRoot, runDir: context.runDir.path, workflowEnv: context.workflow.env };
+  const guardBaselines = await captureSessionGuards(context.workflow.sessionGuards, guardContext, guardPorts);
   const session = openSession(context, choice);
   let tornDown = false;
   const teardown = async (timing = REAP_TIMING): Promise<void> => {
@@ -321,6 +348,7 @@ export async function runSession(
       emit: context.emit,
       ignore: context.workflow.reapIgnore,
     });
+    await teardownSessionGuards(context.workflow.sessionGuards, guardContext, guardBaselines, guardPorts);
     await context.runDir.clearSteer().catch(() => {});
   };
   context.setActiveCleanup?.(() => teardown(STARTUP_REAP_TIMING));

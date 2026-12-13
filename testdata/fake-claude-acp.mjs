@@ -31,6 +31,7 @@ let asked = false;
 let silenced = false;
 let limited = false;
 let worked = false;
+let followedUp = false;
 let nextRequestId = 100;
 const waiting = new Map();
 let cwd = process.cwd();
@@ -98,8 +99,13 @@ function exitPlanRequest() {
  * (a reply or a reminder after the work shipped) gets an answer, not the same commit again.
  */
 function work() {
-  if (me.work && !worked) execSync(me.work, { cwd, stdio: "inherit" });
-  worked = true;
+  if (me.work && !worked) {
+    execSync(me.work, { cwd, stdio: "inherit" });
+    worked = true;
+  } else if (me.followUpWork && worked && !followedUp) {
+    execSync(me.followUpWork, { cwd, stdio: "inherit" });
+    followedUp = true;
+  }
   update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "done" } });
 }
 

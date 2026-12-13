@@ -70,6 +70,17 @@ export class GitCli implements GitProbe {
     return Number(stdout.trim());
   }
 
+  /** Files changed between `from` and `to`, relative to the repository root; empty when unchanged. */
+  async changedFiles(from: string, to: string): Promise<string[]> {
+    if (from === to) return [];
+    const { stdout } = await run(
+      "git",
+      ["diff", "--name-only", `${from}..${to}`],
+      { cwd: this.repoRoot, env: gitEnv(), maxBuffer: 16 * 1024 * 1024 },
+    );
+    return stdout.split("\n").filter((line) => line !== "");
+  }
+
   /**
    * The values of trailer `key` on each commit `to` has that `from` does not, oldest first; commits without it are
    * left out. A trailer block counts in any paragraph after the subject, not only the last: git's `%(trailers)` reads
