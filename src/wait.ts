@@ -1,4 +1,5 @@
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import { readTextIfPresent } from "./optional-file.ts";
 import { readRange, sizeOf } from "./watch.ts";
 
@@ -54,5 +55,6 @@ export async function readWaitCursor(path: string): Promise<number | null> {
 }
 
 export async function writeWaitCursor(path: string, offset: number): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
   await writeFile(path, String(offset));
 }

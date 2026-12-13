@@ -196,8 +196,42 @@ describe("autopilot wait: one call per wake-up", () => {
     assert.match(lines[0] ?? "", /"id":"q6"/);
   });
 
-  it("refuses a --types entry that names no event", async () => {
+  it("waits cleanly when even the run directory does not exist yet", async () => {
+    await rm(join(repo, ".autopilot-run"), { recursive: true, force: true });
+
+    const { code } = await runWait("--from-now");
+
+    assert.equal(code, 124);
+  });
+
+  it("supports +event and -event relative modifiers on --types without dropping default wake events", async () => {
+    await runWait("--from-now", "--types", "+iteration_done");
+    await appendFile(
+      journal,
+      event("iteration_done", { head: "abc" }) + event("needs_answer", { id: "q7", questions: [] }),
+    );
+
+    const first = await runWait("--types", "+iteration_done");
+    const second = await runWait("--types", "+iteration_done");
+
+    assert.equal(first.code, 0);
+    assert.match(first.lines[0] ?? "", /"type":"iteration_done"/);
+    assert.equal(second.code, 0);
+    assert.match(second.lines[0] ?? "", /"id":"q7"/);
+
+    await appendFile(
+      journal,
+      event("needs_answer", { id: "q8", questions: [] }) + event("loop_halted", { reason: "stopped" }),
+    );
+    const filtered = await runWait("--types", "-needs_answer");
+    assert.equal(filtered.code, 0);
+    assert.match(filtered.lines[0] ?? "", /"type":"loop_halted"/);
+  });
+
+  it("refuses a --types entry that names no event or mixes modifiers with replacement names", async () => {
     await assert.rejects(() => runWait("--types", "iteration_dnoe"), /iteration_dnoe/);
+    await assert.rejects(() => runWait("--types", "+iteration_dnoe"), /iteration_dnoe/);
+    await assert.rejects(() => runWait("--types", "iteration_done,+loop_halted"), /mix/i);
   });
 
   it("refuses a timeout that is not a number of seconds, naming the value", async () => {
