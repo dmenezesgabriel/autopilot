@@ -203,7 +203,7 @@ describe("parseWorkflow wrapper rules", () => {
   it("refuses a rule with no program, or an unknown key, naming the path", () => {
     assert.throws(() => parse("preflight: { wrappers: [{ ignore_args: [-h] }] }"), /wrappers\[0\]\.program: expected a non-empty string/);
     assert.throws(() => parse("preflight: { wrappers: [{ program: q, ignore: [] }] }"), /wrappers\[0\]: unknown key "ignore"/);
-    assert.throws(() => parse("preflight: { wrapper: true }"), /preflight: unknown key "wrapper"; expected one of leftover, wrappers, reap_ignore, host_check, memory_stall_pct, min_free_gb/);
+    assert.throws(() => parse("preflight: { wrapper: true }"), /preflight: unknown key "wrapper"; expected one of leftover, wrappers, reap_ignore, host_check, max_load, memory_stall_pct, min_free_gb, queue/);
   });
 
   it("reads preflight.reap_ignore patterns with optional also_match", () => {
@@ -417,6 +417,30 @@ describe("finish checks and session guards with extends", () => {
       assert.equal(workflow.finish.maxRetries, 3);
       assert.deepEqual(workflow.finish.checks.map((c) => c.name), ["doc-drift", "receipt"]);
       assert.deepEqual(workflow.sessionGuards.map((g) => g.name), ["base-guard", "child-guard"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("parses preflight.max_load and preflight.queue and merges queue per-key across extends", async () => {
+    assert.equal(parse("").maxLoad, null);
+    assert.equal(parse("preflight: { max_load: 0 }").maxLoad, 0);
+    assert.equal(parse("preflight: { max_load: 24 }").maxLoad, 24);
+    assert.throws(() => parse("preflight: { max_load: -1 }"), /preflight\.max_load/);
+
+    assert.equal(parse("").queue, null);
+    assert.equal(parse("preflight: { queue: { slots: 0, priority: 2 } }").queue, null);
+    const q = parse("preflight: { queue: { slots: 4, priority: 2, aging_minutes: 20, dir: /tmp/custom-q } }").queue;
+    assert.deepEqual(q, { dir: "/tmp/custom-q", slots: 4, priority: 2, agingMinutes: 20 });
+    assert.throws(() => parse("preflight: { queue: { slots: -1 } }"), /preflight\.queue\.slots/);
+
+    const dir = await mkdtemp(join(tmpdir(), "wf-queue-extends-"));
+    try {
+      await writeFile(join(dir, "base.yaml"), "version: 1\npreflight:\n  max_load: 24\n  queue: { slots: 4, aging_minutes: 15, dir: /tmp/shared-q }\n");
+      await writeFile(join(dir, "autopilot.yaml"), "version: 1\nextends: base.yaml\npreflight:\n  queue: { priority: 3 }\n");
+      const merged = await loadWorkflow(join(dir, "autopilot.yaml"), true);
+      assert.equal(merged.maxLoad, 24);
+      assert.deepEqual(merged.queue, { dir: "/tmp/shared-q", slots: 4, priority: 3, agingMinutes: 15 });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

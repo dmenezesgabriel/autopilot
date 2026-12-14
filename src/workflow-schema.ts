@@ -190,6 +190,14 @@ export const WORKFLOW_OPTIONS: readonly OptionSpec[] = [
   },
   {
     section: "Preflight & Host Safety",
+    path: "preflight.max_load",
+    type: "number (>= 0) | null",
+    default: "null (CPU cores)",
+    reload: "per-iteration",
+    summary: "1-minute load ceiling before holding a new session (null: CPU core count; 0: disable load check while keeping memory/disk checks active).",
+  },
+  {
+    section: "Preflight & Host Safety",
     path: "preflight.memory_stall_pct",
     type: "number (0..100)",
     default: String(WORKFLOW_DEFAULTS.preflight.memoryStallPct),
@@ -203,6 +211,14 @@ export const WORKFLOW_OPTIONS: readonly OptionSpec[] = [
     default: String(WORKFLOW_DEFAULTS.preflight.minFreeGb),
     reload: "per-iteration",
     summary: "Minimum free GiB on run_dir volume and /tmp before starting a session (0: off).",
+  },
+  {
+    section: "Preflight & Host Safety",
+    path: "preflight.queue",
+    type: "{ dir?, slots, priority?, aging_minutes? }",
+    default: `slots: ${WORKFLOW_DEFAULTS.preflight.queue.slots} (off), priority: ${WORKFLOW_DEFAULTS.preflight.queue.priority}, aging_minutes: ${WORKFLOW_DEFAULTS.preflight.queue.agingMinutes}`,
+    reload: "per-iteration",
+    summary: "Daemonless host-wide admission slot cap, priority rank (lower = higher), and anti-starvation aging.",
   },
   {
     section: "Preflight & Host Safety",
@@ -624,18 +640,25 @@ export function buildWorkflowJsonSchema(): JsonObject {
         additionalProperties: false,
         default: {
           host_check: WORKFLOW_DEFAULTS.preflight.hostCheck,
+          max_load: WORKFLOW_DEFAULTS.preflight.maxLoad,
           memory_stall_pct: WORKFLOW_DEFAULTS.preflight.memoryStallPct,
           min_free_gb: WORKFLOW_DEFAULTS.preflight.minFreeGb,
           wrappers: [],
           leftover: [],
           reap_ignore: [],
         },
-        description: "Host safety checks, leftover process waits, and end-of-session reaping exemptions.",
+        description: "Host safety checks, host-wide priority queue, leftover process waits, and end-of-session reaping exemptions.",
         properties: {
           host_check: {
             type: "boolean",
             default: WORKFLOW_DEFAULTS.preflight.hostCheck,
             description: "Hold new sessions while host load, memory stall, or free disk space is unsafe.",
+          },
+          max_load: {
+            type: ["number", "null"],
+            minimum: 0,
+            default: WORKFLOW_DEFAULTS.preflight.maxLoad,
+            description: "1-minute load ceiling before holding a new session (null uses CPU core count; 0 disables the load check while keeping memory/disk checks active).",
           },
           memory_stall_pct: {
             type: "number",
@@ -649,6 +672,36 @@ export function buildWorkflowJsonSchema(): JsonObject {
             minimum: 0,
             default: WORKFLOW_DEFAULTS.preflight.minFreeGb,
             description: "Minimum free GiB on run_dir volume and /tmp before starting a session (0 disables).",
+          },
+          queue: {
+            type: "object",
+            additionalProperties: false,
+            description: "Daemonless, crash-safe host-wide priority queue & session slot cap with anti-starvation aging.",
+            properties: {
+              dir: {
+                type: ["string", "null"],
+                minLength: 1,
+                default: null,
+                description: "Shared host directory for slot and ticket files (default: $XDG_RUNTIME_DIR/autopilot-queue).",
+              },
+              slots: {
+                type: "integer",
+                minimum: 0,
+                default: WORKFLOW_DEFAULTS.preflight.queue.slots,
+                description: "Maximum concurrent autopilot sessions host-wide (0 disables queuing).",
+              },
+              priority: {
+                type: "integer",
+                default: WORKFLOW_DEFAULTS.preflight.queue.priority,
+                description: "Base admission priority rank (lower number = higher priority, e.g. 1 ahead of 2).",
+              },
+              aging_minutes: {
+                type: "number",
+                minimum: 0,
+                default: WORKFLOW_DEFAULTS.preflight.queue.agingMinutes,
+                description: "Minutes waited per 1-point priority boost so lower-priority repos never starve (0 disables aging).",
+              },
+            },
           },
           wrappers: {
             type: "array",
@@ -1064,8 +1117,19 @@ export function resolvedWorkflowObject(workflow: Workflow): JsonObject {
 
   const preflight: JsonObject = {
     host_check: workflow.hostCheck,
+    max_load: workflow.maxLoad,
     memory_stall_pct: workflow.memoryStallPct,
     min_free_gb: workflow.minFreeGb,
+    ...(workflow.queue === null
+      ? {}
+      : {
+          queue: {
+            dir: workflow.queue.dir,
+            slots: workflow.queue.slots,
+            priority: workflow.queue.priority,
+            aging_minutes: workflow.queue.agingMinutes,
+          },
+        }),
     wrappers: workflow.leftover.wrappers.map((wrapper) => ({
       program: wrapper.program,
       ignore_args: wrapper.ignoreArgs,

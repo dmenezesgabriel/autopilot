@@ -64,8 +64,13 @@ rules: []                          # standing rule lines stated to every session
 # --- Preflight & Host Safety --------------------------------------------------
 preflight:
   host_check: ${D.preflight.hostCheck}                 # hold a new session while host load, memory stall, or disk is unsafe
+  max_load: ${D.preflight.maxLoad}                   # 1-min load ceiling (null: CPU cores; 0: disable load check while keeping memory/disk checks)
   memory_stall_pct: ${D.preflight.memoryStallPct}              # hold while kernel memory PSI some avg60 exceeds this % (0: any stall)
   min_free_gb: ${D.preflight.minFreeGb}                   # minimum free GiB on run_dir volume and /tmp (0: off)
+  # queue:                         # optional daemonless host-wide priority queue & slot cap across loops
+  #   slots: 4                     # max concurrent autopilot sessions host-wide (0: off)
+  #   priority: ${D.preflight.queue.priority}                 # lower number = higher priority (e.g. 1 ahead of 2)
+  #   aging_minutes: ${D.preflight.queue.agingMinutes}            # minutes waited per 1-point boost so lower-priority repos never starve (0: off)
   wrappers: []                     # external job-queue wrapper programs a new session waits for
   #  - program: my-job-queue       # executable basename (direct or run via a shell)
   #    ignore_args: [--status]     # leading arguments that inspect and exit without queuing work

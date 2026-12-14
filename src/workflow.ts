@@ -13,6 +13,7 @@ import { readYaml } from "./yaml-reader.ts";
 import { parsePlanStages } from "./plan-stages.ts";
 import type { LimitProbeKind } from "./limit-probe.ts";
 import { parseFinishConfig, type FinishConfig } from "./finish-checks.ts";
+import { defaultHostQueueDir, type HostQueueConfig } from "./host-queue.ts";
 import { parseSessionGuards, type SessionGuard } from "./session-guards.ts";
 import { WORKFLOW_DEFAULTS } from "./workflow-defaults.ts";
 
@@ -51,12 +52,16 @@ export type Workflow = {
   leftover: { rules: LeftoverRule[]; wrappers: WrapperRule[] };
   /** Process patterns exempted from end-of-session reaping (shared host daemons such as adb or Gradle). */
   reapIgnore: LeftoverRule[];
-  /** Whether a busy host (load above the cores, tasks stalled for memory) holds a new session back. */
+  /** Whether a busy host (load above max_load/cores, tasks stalled for memory, low disk) holds a new session back. */
   hostCheck: boolean;
+  /** 1-minute load ceiling before holding a new session; null uses CPU core count, 0 disables the load check while keeping memory/disk checks active. */
+  maxLoad: number | null;
   /** A new session waits while tasks stalled for memory more than this share (%) of the last minute; 0 waits on any stall. */
   memoryStallPct: number;
   /** A new session waits while free disk space on the run directory's volume is below this many GiB; 0 disables the check. */
   minFreeGb: number;
+  /** Optional host-wide priority queue & slot cap (`preflight.queue`); null when omitted or `slots: 0`. */
+  queue: HostQueueConfig | null;
   limitProbe: LimitProbeKind;
   /** The choices a limit rotates through, in priority order; null sleeps or halts as it always did. */
   fallback: FallbackChain | null;
@@ -136,7 +141,7 @@ function parseWorkflowObject(raw: Obj, name: string, extendedFrom?: string[]): W
   const schemaVersion = checkedSchemaVersion(raw, name);
   const declaredExtends = lines(raw, "extends", name);
   const plan = section(raw, "plan", ["follow_up", "stages"], name);
-  const preflight = section(raw, "preflight", ["leftover", "wrappers", "reap_ignore", "host_check", "memory_stall_pct", "min_free_gb"], name);
+  const preflight = section(raw, "preflight", ["leftover", "wrappers", "reap_ignore", "host_check", "max_load", "memory_stall_pct", "min_free_gb", "queue"], name);
   const limits = section(raw, "limits", ["probe", "fallback"], name);
   const harnesses = harnessTable(raw, name);
   return {
@@ -155,8 +160,10 @@ function parseWorkflowObject(raw: Obj, name: string, extendedFrom?: string[]): W
     leftover: { rules: patternRules(preflight, "leftover", name), wrappers: wrapperRules(preflight, name) },
     reapIgnore: patternRules(preflight, "reap_ignore", name),
     hostCheck: bool(preflight, "host_check", `${name}.preflight`, WORKFLOW_DEFAULTS.preflight.hostCheck),
+    maxLoad: maxLoadLimit(preflight, `${name}.preflight`),
     memoryStallPct: stallLimit(preflight, `${name}.preflight`),
     minFreeGb: diskLimit(preflight, `${name}.preflight`),
+    queue: parseHostQueue(preflight, `${name}.preflight`),
     limitProbe: oneOf(limits, "probe", `${name}.limits`, ["cam", "none"], WORKFLOW_DEFAULTS.limits.probe),
     fallback: parseFallback(limits, harnesses, name),
     wake: wakeEvents(raw, name),
@@ -236,6 +243,35 @@ function requiredCommand(obj: Obj, where: string): string | string[] {
 
 const DEFAULT_MEMORY_STALL_PCT = WORKFLOW_DEFAULTS.preflight.memoryStallPct;
 const DEFAULT_MIN_FREE_GB = WORKFLOW_DEFAULTS.preflight.minFreeGb;
+
+/** `preflight.max_load`: 1-minute load ceiling; null uses CPU core count, 0 disables load check while keeping memory/disk checks active. */
+function maxLoadLimit(preflight: Obj, where: string): number | null {
+  const raw = preflight["max_load"];
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0) {
+    return fail(`${where}.max_load`, "null or a number 0 or above", raw);
+  }
+  return raw;
+}
+
+/** `preflight.queue`: optional daemonless host-wide admission slot cap, priority rank, and anti-starvation aging. */
+function parseHostQueue(preflight: Obj, where: string): HostQueueConfig | null {
+  const raw = preflight["queue"];
+  if (raw === undefined) return null;
+  const at = `${where}.queue`;
+  const obj = asObject(raw, at);
+  onlyKeys(obj, ["dir", "slots", "priority", "aging_minutes"], at);
+  const slots = number(obj, "slots", at, WORKFLOW_DEFAULTS.preflight.queue.slots);
+  if (!Number.isInteger(slots) || slots < 0) return fail(`${at}.slots`, "an integer 0 or above", slots);
+  const priority = number(obj, "priority", at, WORKFLOW_DEFAULTS.preflight.queue.priority);
+  if (!Number.isInteger(priority)) return fail(`${at}.priority`, "an integer", priority);
+  const agingMinutes = number(obj, "aging_minutes", at, WORKFLOW_DEFAULTS.preflight.queue.agingMinutes);
+  if (agingMinutes < 0) return fail(`${at}.aging_minutes`, "a number 0 or above", agingMinutes);
+  const rawDir = optionalText(obj, "dir", at);
+  const dir = rawDir === null ? defaultHostQueueDir() : rawDir === "~" || rawDir.startsWith("~/") ? join(homedir(), rawDir.slice(2)) : rawDir;
+  if (slots === 0) return null;
+  return { dir, slots, priority, agingMinutes };
+}
 
 /** `preflight.memory_stall_pct`: a share of the last minute, 0 to 100. */
 function stallLimit(preflight: Obj, where: string): number {
@@ -425,6 +461,9 @@ function mergePreflight(base: unknown, child: unknown): Obj {
   const b = asPlainObj(base);
   const c = asPlainObj(child);
   const out: Obj = { ...b, ...c };
+  if (b["queue"] !== undefined || c["queue"] !== undefined) {
+    out["queue"] = { ...asPlainObj(b["queue"]), ...asPlainObj(c["queue"]) };
+  }
   for (const key of ["leftover", "wrappers", "reap_ignore"]) {
     if (b[key] !== undefined || c[key] !== undefined) {
       out[key] = [...asLineList(b[key]), ...asLineList(c[key])];

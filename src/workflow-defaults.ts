@@ -23,8 +23,14 @@ export const WORKFLOW_DEFAULTS = {
   },
   preflight: {
     hostCheck: true,
+    maxLoad: null as number | null,
     memoryStallPct: 5,
     minFreeGb: 1,
+    queue: {
+      slots: 0,
+      priority: 50,
+      agingMinutes: 15,
+    },
   },
   limits: {
     probe: "none" as const,

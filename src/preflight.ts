@@ -5,6 +5,7 @@ import type { Clock } from "./clock.ts";
 import { hintFor, isWrapper, type WrapperRule } from "./process-wrapper.ts";
 import type { LeftoverRule } from "./workflow.ts";
 import { messageOf } from "./error-message.ts";
+import { describeQueueWait, type HostAdmissionQueue, type QueueSlotLease } from "./host-queue.ts";
 import type { PauseState } from "./run-dir.ts";
 
 export type HostReadings = {
@@ -36,11 +37,19 @@ const GIB = 1024 ** 3;
  * falls below the floor. The stall is the kernel's `some avg60`, and any stall at all would hold the loop on
  * the noise a full swap makes.
  */
-function hostBusyBlocker(readings: HostReadings, memoryStallPct: number, minFreeGb = 0): Blocker | null {
-  if (readings.load1 > readings.cores) {
+function hostBusyBlocker(
+  readings: HostReadings,
+  memoryStallPct: number,
+  minFreeGb = 0,
+  maxLoad: number | null = null,
+  skipLoadCheck = false,
+): Blocker | null {
+  const loadLimit = maxLoad === null ? readings.cores : maxLoad;
+  if (!skipLoadCheck && loadLimit > 0 && readings.load1 > loadLimit) {
+    const bound = maxLoad === null ? `${readings.cores} cores` : `limit ${loadLimit}`;
     return {
       kind: "host_load",
-      reason: `1-minute load ${readings.load1} exceeds ${readings.cores} cores`,
+      reason: `1-minute load ${readings.load1} exceeds ${bound}`,
     };
   }
   if (readings.memoryStallAvg60 > memoryStallPct) {
@@ -70,8 +79,14 @@ function hostBusyBlocker(readings: HostReadings, memoryStallPct: number, minFree
   return null;
 }
 
-export function hostBusyReason(readings: HostReadings, memoryStallPct: number, minFreeGb = 0): string | null {
-  return hostBusyBlocker(readings, memoryStallPct, minFreeGb)?.reason ?? null;
+export function hostBusyReason(
+  readings: HostReadings,
+  memoryStallPct: number,
+  minFreeGb = 0,
+  maxLoad: number | null = null,
+  skipLoadCheck = false,
+): string | null {
+  return hostBusyBlocker(readings, memoryStallPct, minFreeGb, maxLoad, skipLoadCheck)?.reason ?? null;
 }
 
 /**
@@ -150,10 +165,14 @@ export type PreflightDeps = {
   nextRow(): Promise<string | null>;
   /** Whether a busy host holds a new session back. */
   checkHost: boolean;
+  /** 1-minute load ceiling; null uses CPU core count, 0 disables the load check while keeping memory/disk checks active. */
+  maxLoad?: number | null;
   /** A memory stall above this share (%) of the last minute holds a session back; 0 holds on any. */
   memoryStallPct: number;
   /** Minimum free disk space in GiB before starting a session; 0 disables the disk check. */
   minFreeGb?: number;
+  /** Optional host-wide priority queue & slot cap (`preflight.queue`). */
+  hostQueue?: HostAdmissionQueue | null;
   readHost(): Promise<HostReadings>;
   readProcs(): Promise<ProcEntry[]>;
   stopRequested(): Promise<boolean>;
@@ -169,7 +188,7 @@ export type PreflightDeps = {
 
 export type PreflightResult =
   /** A session may start, on the row preflight itself read: it is never read a second time. */
-  | { kind: "ready"; row: string }
+  | { kind: "ready"; row: string; slotLease?: QueueSlotLease }
   | { kind: "backlog_exhausted" }
   | { kind: "stop" };
 
@@ -191,6 +210,7 @@ async function readRow(deps: PreflightDeps): Promise<RowReading> {
  * a loop held for hours by something nobody ends would otherwise sit silent.
  */
 const PAUSE_RECHECK_MS = 5_000;
+const QUEUE_RECHECK_MS = 5_000;
 
 function waitingReporter(deps: PreflightDeps): (blocker: Blocker, options?: { alertStuck?: boolean; sleepMs?: number }) => Promise<void> {
   let reportedKind = "";
@@ -224,23 +244,46 @@ function waitingReporter(deps: PreflightDeps): (blocker: Blocker, options?: { al
  */
 export async function waitUntilReady(deps: PreflightDeps): Promise<PreflightResult> {
   const wait = waitingReporter(deps);
-  for (;;) {
-    if (await deps.stopRequested()) return { kind: "stop" };
-    const paused = (await deps.readPause?.()) ?? null;
-    if (paused !== null) {
-      const reason = paused.reason === null ? "paused by operator" : `paused: ${paused.reason}`;
-      await wait({ kind: "paused", reason }, { alertStuck: false, sleepMs: Math.min(deps.recheckMs, PAUSE_RECHECK_MS) });
-      continue;
+  const queue = deps.hostQueue ?? null;
+  try {
+    for (;;) {
+      if (await deps.stopRequested()) {
+        await queue?.leave();
+        return { kind: "stop" };
+      }
+      const paused = (await deps.readPause?.()) ?? null;
+      if (paused !== null) {
+        await queue?.leave();
+        const reason = paused.reason === null ? "paused by operator" : `paused: ${paused.reason}`;
+        await wait({ kind: "paused", reason }, { alertStuck: false, sleepMs: Math.min(deps.recheckMs, PAUSE_RECHECK_MS) });
+        continue;
+      }
+      const reading = await readRow(deps);
+      if (reading.kind === "unreadable") {
+        await wait(reading.blocker);
+        continue;
+      }
+      if (reading.row === null) {
+        await queue?.leave();
+        return { kind: "backlog_exhausted" };
+      }
+      const activeSlots = queue === null ? null : await queue.countActiveSlots();
+      const blocker = await blockingReason(deps, activeSlots === 0);
+      if (blocker !== null) {
+        await wait(blocker);
+        continue;
+      }
+      if (queue === null) return { kind: "ready", row: reading.row };
+      const attempt = await queue.tryAcquire();
+      if (attempt.kind === "acquired") return { kind: "ready", row: reading.row, slotLease: attempt.lease };
+      await wait(
+        { kind: "host_queue", reason: describeQueueWait(attempt) },
+        { alertStuck: false, sleepMs: Math.min(deps.recheckMs, QUEUE_RECHECK_MS) },
+      );
     }
-    const reading = await readRow(deps);
-    if (reading.kind === "unreadable") {
-      await wait(reading.blocker);
-      continue;
-    }
-    if (reading.row === null) return { kind: "backlog_exhausted" };
-    const blocker = await blockingReason(deps);
-    if (blocker === null) return { kind: "ready", row: reading.row };
-    await wait(blocker);
+  } catch (error) {
+    await queue?.leave();
+    throw error;
   }
 }
 
@@ -252,9 +295,15 @@ function describeProcess(entry: ProcEntry, policy: LeftoverPolicy): string {
   return hint === null ? text : `${text} (${hint})`;
 }
 
-async function blockingReason(deps: PreflightDeps): Promise<Blocker | null> {
+async function blockingReason(deps: PreflightDeps, skipLoadCheck = false): Promise<Blocker | null> {
   const busy = deps.checkHost
-    ? hostBusyBlocker(await deps.readHost(), deps.memoryStallPct, deps.minFreeGb ?? 0)
+    ? hostBusyBlocker(
+        await deps.readHost(),
+        deps.memoryStallPct,
+        deps.minFreeGb ?? 0,
+        deps.maxLoad ?? null,
+        skipLoadCheck,
+      )
     : null;
   if (busy) return busy;
   const left = leftoversIn(await deps.readProcs(), deps.repoRoot, deps.leftover);

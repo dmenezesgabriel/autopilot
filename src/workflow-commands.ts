@@ -118,12 +118,16 @@ function describeWorkflow(workflow: Workflow): string[] {
   const guardsText = workflow.sessionGuards.length > 0
     ? workflow.sessionGuards.map((g) => g.name).join(", ")
     : "none";
+  const maxLoadText = workflow.maxLoad === null ? "" : workflow.maxLoad === 0 ? ", max load off" : `, max load ${workflow.maxLoad}`;
+  const queueText = workflow.queue === null
+    ? ""
+    : `; queue ${workflow.queue.slots} slots, priority ${workflow.queue.priority}, aging ${workflow.queue.agingMinutes}m`;
   return [
     ...(workflow.extends.length > 0 ? [`  extends: ${workflow.extends.join(" -> ")}`] : []),
     `  prompt ${workflow.prompt}; run dir ${workflow.runDir}; backlog ${describeBacklog(workflow)}`,
     ...(envKeys.length > 0 ? [`  env: ${envKeys.join(", ")}`] : []),
     `  harness ${workflow.harness ?? "claude (default)"}${harnessSummary(workflow)}; plan follow-up ${workflow.planFollowUp ?? "none"}; ${rulesText}`,
-    `  preflight: host_check ${workflow.hostCheck ? "on" : "off"} (memory stall ${workflow.memoryStallPct}%, min free ${workflow.minFreeGb} GiB), ${workflow.leftover.rules.length} leftover, ${workflow.leftover.wrappers.length} wrappers, ${workflow.reapIgnore.length} reap_ignore; limit probe ${workflow.limitProbe}`,
+    `  preflight: host_check ${workflow.hostCheck ? "on" : "off"} (memory stall ${workflow.memoryStallPct}%, min free ${workflow.minFreeGb} GiB${maxLoadText}), ${workflow.leftover.rules.length} leftover, ${workflow.leftover.wrappers.length} wrappers, ${workflow.reapIgnore.length} reap_ignore${queueText}; limit probe ${workflow.limitProbe}`,
     `  fallback: ${describeFallback(workflow)}`,
     `  finish: ${finishText}; session guards: ${guardsText}`,
     `  handlers: ${handlers}`,

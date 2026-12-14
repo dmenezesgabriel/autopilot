@@ -1,7 +1,8 @@
 import { messageOf } from "./error-message.ts";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { systemClock } from "./clock.ts";
 import { AGENT_NAMES, DEFAULT_AGENT, profileFor } from "./agents/index.ts";
+import { HostAdmissionQueue } from "./host-queue.ts";
 import {
   refreshChoice,
   resolveChoice,
@@ -135,8 +136,10 @@ function preflightDeps(context: LoopContext): PreflightDeps {
     leftover: context.workflow.leftover,
     nextRow: () => nextRowOf(context),
     checkHost: context.workflow.hostCheck,
+    maxLoad: context.workflow.maxLoad,
     memoryStallPct: context.workflow.memoryStallPct,
     minFreeGb: context.workflow.minFreeGb,
+    hostQueue: context.workflow.queue === null ? null : new HostAdmissionQueue(context.workflow.queue, basename(context.repoRoot)),
     readHost: () => readHostReadings(context.runDir.path),
     readProcs: readProcEntries,
     stopRequested: () => context.runDir.stopRequested(),
@@ -177,17 +180,21 @@ async function runLoop(
       await context.emit({ type: ready.kind });
       return 0;
     }
-    current = await refreshChoice(choiceDeps(context), current);
-    current = await rotateIfLimited(context, current);
-    const startHead = await context.git.head();
-    await context.emit({ type: "iteration_started", row: ready.row, head: startHead });
-    const outcome = await runSession(context, sessionChoice(context, current), ready.row);
-    await context.emit({ type: `iteration_${outcome.kind}`, ...outcome });
-    await closeDoneOrders(context, startHead);
-    const verdict = tracker.record(outcome);
-    if (!verdict.keepGoing) {
-      await context.emit({ type: "loop_halted", reason: verdict.reason });
-      return 1;
+    try {
+      current = await refreshChoice(choiceDeps(context), current);
+      current = await rotateIfLimited(context, current);
+      const startHead = await context.git.head();
+      await context.emit({ type: "iteration_started", row: ready.row, head: startHead });
+      const outcome = await runSession(context, sessionChoice(context, current), ready.row);
+      await context.emit({ type: `iteration_${outcome.kind}`, ...outcome });
+      await closeDoneOrders(context, startHead);
+      const verdict = tracker.record(outcome);
+      if (!verdict.keepGoing) {
+        await context.emit({ type: "loop_halted", reason: verdict.reason });
+        return 1;
+      }
+    } finally {
+      await ready.slotLease?.release();
     }
   }
 }

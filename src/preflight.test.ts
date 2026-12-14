@@ -1,6 +1,10 @@
 import type { LoopEvent } from "./event-registry.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { HostAdmissionQueue } from "./host-queue.ts";
 import {
   hostBusyReason,
   leftoversIn,
@@ -446,5 +450,59 @@ describe("waitUntilReady", () => {
     assert.equal(result.kind, "ready");
     assert.equal(host.events.filter((e) => e.type === "preflight_stuck").length, 0);
     assertContains(String(host.events[0]?.["reason"]), "paused: re-plug tablet");
+  });
+
+  it("honors maxLoad (custom ceiling and 0 to disable load while keeping memory/disk active)", async () => {
+    const busyLoad = { ...CALM, load1: 14, cores: 8 };
+    assert.equal(hostBusyReason(busyLoad, 5, 1, 20), null);
+    assertContains(hostBusyReason(busyLoad, 5, 1, 10) ?? "", "exceeds limit 10");
+    assert.equal(hostBusyReason(busyLoad, 5, 1, 0), null);
+    assertContains(hostBusyReason({ ...busyLoad, memoryStallAvg60: 12 }, 5, 1, 0) ?? "", "stalled for memory");
+  });
+
+  it("queues on hostQueue slots, bypasses host load when 0 sessions are active, and releases cleanly", async () => {
+    const qDir = await mkdtemp(join(tmpdir(), "preflight-queue-"));
+    try {
+      const alive = new Set([1001, 1002]);
+      let t = 1_000_000;
+      const holder = new HostAdmissionQueue(
+        { dir: qDir, slots: 1, priority: 1, agingMinutes: 15 },
+        "holder",
+        { pid: 1001, now: () => t, isAlive: (p) => alive.has(p) },
+      );
+      const waiterQueue = new HostAdmissionQueue(
+        { dir: qDir, slots: 1, priority: 2, agingMinutes: 15 },
+        "waiter",
+        { pid: 1002, now: () => t, isAlive: (p) => alive.has(p) },
+      );
+
+      // With 0 active slots, high load alone does not starve the waiter (memory & disk are still calm).
+      const host = new FakeHost();
+      host.readings = { ...CALM, load1: 14, cores: 8 };
+      const res0 = await waitUntilReady({ ...host.deps(new FakeClock()), hostQueue: waiterQueue });
+      assert.equal(res0.kind, "ready");
+      assert.ok(res0.slotLease !== undefined);
+      await res0.slotLease.release();
+
+      // With 1/1 slots busy, waiter blocks on host_queue with 5s rechecks until holder releases.
+      const held = await holder.tryAcquire();
+      assert.equal(held.kind, "acquired");
+      host.readings = CALM;
+      host.events.length = 0;
+      let released = false;
+      const clock = new FakeClock((now) => {
+        t = 1_000_000 + now;
+        if (now >= 10_000 && !released) {
+          released = true;
+          void held.lease.release();
+        }
+      });
+      const res1 = await waitUntilReady({ ...host.deps(clock), hostQueue: waiterQueue });
+      assert.equal(res1.kind, "ready");
+      assertContains(String(host.events[0]?.["reason"]), "host queue: 1/1 slots busy");
+      await res1.slotLease?.release();
+    } finally {
+      await rm(qDir, { recursive: true, force: true });
+    }
   });
 });

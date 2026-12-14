@@ -396,18 +396,28 @@
       "additionalProperties": false,
       "default": {
         "host_check": true,
+        "max_load": null,
         "memory_stall_pct": 5,
         "min_free_gb": 1,
         "wrappers": [],
         "leftover": [],
         "reap_ignore": []
       },
-      "description": "Host safety checks, leftover process waits, and end-of-session reaping exemptions.",
+      "description": "Host safety checks, host-wide priority queue, leftover process waits, and end-of-session reaping exemptions.",
       "properties": {
         "host_check": {
           "type": "boolean",
           "default": true,
           "description": "Hold new sessions while host load, memory stall, or free disk space is unsafe."
+        },
+        "max_load": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "default": null,
+          "description": "1-minute load ceiling before holding a new session (null uses CPU core count; 0 disables the load check while keeping memory/disk checks active)."
         },
         "memory_stall_pct": {
           "type": "number",
@@ -421,6 +431,39 @@
           "minimum": 0,
           "default": 1,
           "description": "Minimum free GiB on run_dir volume and /tmp before starting a session (0 disables)."
+        },
+        "queue": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Daemonless, crash-safe host-wide priority queue & session slot cap with anti-starvation aging.",
+          "properties": {
+            "dir": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "default": null,
+              "description": "Shared host directory for slot and ticket files (default: $XDG_RUNTIME_DIR/autopilot-queue)."
+            },
+            "slots": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "description": "Maximum concurrent autopilot sessions host-wide (0 disables queuing)."
+            },
+            "priority": {
+              "type": "integer",
+              "default": 50,
+              "description": "Base admission priority rank (lower number = higher priority, e.g. 1 ahead of 2)."
+            },
+            "aging_minutes": {
+              "type": "number",
+              "minimum": 0,
+              "default": 15,
+              "description": "Minutes waited per 1-point priority boost so lower-priority repos never starve (0 disables aging)."
+            }
+          }
         },
         "wrappers": {
           "type": "array",
