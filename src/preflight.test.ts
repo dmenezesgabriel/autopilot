@@ -466,12 +466,12 @@ describe("waitUntilReady", () => {
       const alive = new Set([1001, 1002]);
       let t = 1_000_000;
       const holder = new HostAdmissionQueue(
-        { dir: qDir, slots: 1, priority: 1, agingMinutes: 15 },
+        { dir: qDir, slots: 1, priority: 1, maxWaitMinutes: 45 },
         "holder",
         { pid: 1001, now: () => t, isAlive: (p) => alive.has(p) },
       );
       const waiterQueue = new HostAdmissionQueue(
-        { dir: qDir, slots: 1, priority: 2, agingMinutes: 15 },
+        { dir: qDir, slots: 1, priority: 2, maxWaitMinutes: 45 },
         "waiter",
         { pid: 1002, now: () => t, isAlive: (p) => alive.has(p) },
       );

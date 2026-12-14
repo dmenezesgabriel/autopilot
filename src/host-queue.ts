@@ -12,8 +12,8 @@ export type HostQueueConfig = {
   slots: number;
   /** Base priority rank for this repository (lower number = higher priority, e.g. 1 ahead of 2). */
   priority: number;
-  /** Wait minutes per 1-point priority boost so lower-priority repos never starve; 0 disables aging. */
-  agingMinutes: number;
+  /** Wait minutes before a lower-priority waiter is promoted ahead of non-overdue waiters (FIFO); 0 disables. */
+  maxWaitMinutes: number;
 };
 
 export type QueueTicket = {
@@ -45,7 +45,8 @@ export type QueueTryResult =
       slots: number;
       rank: number;
       waitingCount: number;
-      effectivePriority: number;
+      priority: number;
+      overdue: boolean;
       waitedMs: number;
     };
 
@@ -84,20 +85,28 @@ export const defaultHostQueuePorts: HostQueuePorts = {
 };
 
 /**
- * Computes a ticket's current effective priority (lower = higher priority). Every `agingMinutes` waited
- * improves effective priority by 1 so no repository can starve indefinitely behind higher-priority repos.
+ * True when a ticket has waited at least `maxWaitMinutes` and is promoted ahead of non-overdue waiters
+ * (in FIFO order), guaranteeing scale-independent anti-starvation regardless of priority spacing.
  */
-export function effectivePriorityOf(ticket: Pick<QueueTicket, "priority" | "queuedAtMs">, nowMs: number, agingMinutes: number): number {
-  if (agingMinutes <= 0) return ticket.priority;
-  const waitedMs = Math.max(0, nowMs - ticket.queuedAtMs);
-  const boost = Math.floor(waitedMs / (agingMinutes * 60_000));
-  return ticket.priority - boost;
+export function isTicketOverdue(
+  ticket: Pick<QueueTicket, "queuedAtMs">,
+  nowMs: number,
+  maxWaitMinutes: number,
+): boolean {
+  if (maxWaitMinutes <= 0) return false;
+  return Math.max(0, nowMs - ticket.queuedAtMs) >= maxWaitMinutes * 60_000;
 }
 
-function compareTickets(a: QueueTicket, b: QueueTicket, nowMs: number, agingMinutes: number): number {
-  const effA = effectivePriorityOf(a, nowMs, agingMinutes);
-  const effB = effectivePriorityOf(b, nowMs, agingMinutes);
-  if (effA !== effB) return effA - effB;
+function compareTickets(a: QueueTicket, b: QueueTicket, nowMs: number, maxWaitMinutes: number): number {
+  const overdueA = isTicketOverdue(a, nowMs, maxWaitMinutes);
+  const overdueB = isTicketOverdue(b, nowMs, maxWaitMinutes);
+  if (overdueA !== overdueB) return overdueA ? -1 : 1;
+  if (overdueA && overdueB) {
+    if (a.queuedAtMs !== b.queuedAtMs) return a.queuedAtMs - b.queuedAtMs;
+    if (a.priority !== b.priority) return a.priority - b.priority;
+    return a.pid - b.pid;
+  }
+  if (a.priority !== b.priority) return a.priority - b.priority;
   if (a.queuedAtMs !== b.queuedAtMs) return a.queuedAtMs - b.queuedAtMs;
   return a.pid - b.pid;
 }
@@ -155,7 +164,7 @@ export class HostAdmissionQueue {
 
     const activeSlots = await this.scanLiveSlots();
     const tickets = await this.scanLiveTickets(mine);
-    const ordered = [...tickets].sort((a, b) => compareTickets(a, b, nowMs, this.config.agingMinutes));
+    const ordered = [...tickets].sort((a, b) => compareTickets(a, b, nowMs, this.config.maxWaitMinutes));
     const ahead = ordered.findIndex((t) => t.pid === mine.pid);
     const rank = ahead === -1 ? ordered.length : ahead + 1;
     const freeSlots = Math.max(0, this.config.slots - activeSlots.size);
@@ -174,7 +183,8 @@ export class HostAdmissionQueue {
       slots: this.config.slots,
       rank,
       waitingCount: ordered.length,
-      effectivePriority: effectivePriorityOf(mine, nowMs, this.config.agingMinutes),
+      priority: mine.priority,
+      overdue: isTicketOverdue(mine, nowMs, this.config.maxWaitMinutes),
       waitedMs: Math.max(0, nowMs - mine.queuedAtMs),
     };
   }
@@ -355,5 +365,6 @@ export class HostAdmissionQueue {
 export function describeQueueWait(state: Extract<QueueTryResult, { kind: "waiting" }>): string {
   const waitedMin = Math.round(state.waitedMs / 60_000);
   const waited = waitedMin > 0 ? `, waited ${waitedMin}m` : "";
-  return `host queue: ${state.activeSlots}/${state.slots} slots busy, rank ${state.rank}/${state.waitingCount} (effective priority ${state.effectivePriority}${waited})`;
+  const status = state.overdue ? "promoted (overdue)" : `priority ${state.priority}`;
+  return `host queue: ${state.activeSlots}/${state.slots} slots busy, rank ${state.rank}/${state.waitingCount} (${status}${waited})`;
 }

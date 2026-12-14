@@ -121,7 +121,7 @@ function describeWorkflow(workflow: Workflow): string[] {
   const maxLoadText = workflow.maxLoad === null ? "" : workflow.maxLoad === 0 ? ", max load off" : `, max load ${workflow.maxLoad}`;
   const queueText = workflow.queue === null
     ? ""
-    : `; queue ${workflow.queue.slots} slots, priority ${workflow.queue.priority}, aging ${workflow.queue.agingMinutes}m`;
+    : `; queue ${workflow.queue.slots} slots, priority ${workflow.queue.priority}, max wait ${workflow.queue.maxWaitMinutes}m`;
   return [
     ...(workflow.extends.length > 0 ? [`  extends: ${workflow.extends.join(" -> ")}`] : []),
     `  prompt ${workflow.prompt}; run dir ${workflow.runDir}; backlog ${describeBacklog(workflow)}`,

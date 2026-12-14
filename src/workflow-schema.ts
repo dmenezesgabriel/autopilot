@@ -215,10 +215,10 @@ export const WORKFLOW_OPTIONS: readonly OptionSpec[] = [
   {
     section: "Preflight & Host Safety",
     path: "preflight.queue",
-    type: "{ dir?, slots, priority?, aging_minutes? }",
-    default: `slots: ${WORKFLOW_DEFAULTS.preflight.queue.slots} (off), priority: ${WORKFLOW_DEFAULTS.preflight.queue.priority}, aging_minutes: ${WORKFLOW_DEFAULTS.preflight.queue.agingMinutes}`,
+    type: "{ dir?, slots, priority?, max_wait_minutes? }",
+    default: `slots: ${WORKFLOW_DEFAULTS.preflight.queue.slots} (off), priority: ${WORKFLOW_DEFAULTS.preflight.queue.priority}, max_wait_minutes: ${WORKFLOW_DEFAULTS.preflight.queue.maxWaitMinutes}`,
     reload: "per-iteration",
-    summary: "Daemonless host-wide admission slot cap, priority rank (lower = higher), and anti-starvation aging.",
+    summary: "Daemonless host-wide admission slot cap, priority rank (lower = higher), and scale-independent starvation promotion.",
   },
   {
     section: "Preflight & Host Safety",
@@ -695,11 +695,11 @@ export function buildWorkflowJsonSchema(): JsonObject {
                 default: WORKFLOW_DEFAULTS.preflight.queue.priority,
                 description: "Base admission priority rank (lower number = higher priority, e.g. 1 ahead of 2).",
               },
-              aging_minutes: {
+              max_wait_minutes: {
                 type: "number",
                 minimum: 0,
-                default: WORKFLOW_DEFAULTS.preflight.queue.agingMinutes,
-                description: "Minutes waited per 1-point priority boost so lower-priority repos never starve (0 disables aging).",
+                default: WORKFLOW_DEFAULTS.preflight.queue.maxWaitMinutes,
+                description: "Wait minutes before a lower-priority waiter is promoted ahead of non-overdue waiters in FIFO order (0 disables).",
               },
             },
           },
@@ -1127,7 +1127,7 @@ export function resolvedWorkflowObject(workflow: Workflow): JsonObject {
             dir: workflow.queue.dir,
             slots: workflow.queue.slots,
             priority: workflow.queue.priority,
-            aging_minutes: workflow.queue.agingMinutes,
+            max_wait_minutes: workflow.queue.maxWaitMinutes,
           },
         }),
     wrappers: workflow.leftover.wrappers.map((wrapper) => ({

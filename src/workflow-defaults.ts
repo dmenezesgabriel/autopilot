@@ -29,7 +29,7 @@ export const WORKFLOW_DEFAULTS = {
     queue: {
       slots: 0,
       priority: 50,
-      agingMinutes: 15,
+      maxWaitMinutes: 45,
     },
   },
   limits: {

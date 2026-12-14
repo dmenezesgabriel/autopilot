@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { HostAdmissionQueue, effectivePriorityOf, type HostQueueConfig, type HostQueuePorts } from "./host-queue.ts";
+import { HostAdmissionQueue, isTicketOverdue, type HostQueueConfig, type HostQueuePorts } from "./host-queue.ts";
 
 const HOST_QUEUE_MODULE = join(dirname(fileURLToPath(import.meta.url)), "host-queue.ts");
 
@@ -31,7 +31,7 @@ describe("HostAdmissionQueue", () => {
   it("admits up to slots concurrent sessions and holds extra waiters until a lease is released", async () => {
     const alive = new Set([101, 102, 103]);
     let t = 1_000_000;
-    const base: Omit<HostQueueConfig, "priority"> = { dir: queueDir, slots: 2, agingMinutes: 15 };
+    const base: Omit<HostQueueConfig, "priority"> = { dir: queueDir, slots: 2, maxWaitMinutes: 45 };
 
     const q1 = new HostAdmissionQueue({ ...base, priority: 1 }, "repo-a", makePorts(101, () => t, alive));
     const q2 = new HostAdmissionQueue({ ...base, priority: 2 }, "repo-b", makePorts(102, () => t, alive));
@@ -54,19 +54,19 @@ describe("HostAdmissionQueue", () => {
     await r3After.lease.release();
   });
 
-  it("admits higher-priority waiters first, then boosts long-waiting lower-priority repos via aging", async () => {
+  it("admits higher-priority waiters first, then promotes overdue lower-priority repos regardless of priority scale", async () => {
     const alive = new Set([201, 202, 203]);
     let t = 10_000_000;
-    const base: Omit<HostQueueConfig, "priority"> = { dir: queueDir, slots: 1, agingMinutes: 15 };
+    const base: Omit<HostQueueConfig, "priority"> = { dir: queueDir, slots: 1, maxWaitMinutes: 45 };
 
-    const holder = new HostAdmissionQueue({ ...base, priority: 1 }, "holder", makePorts(201, () => t, alive));
-    const low = new HostAdmissionQueue({ ...base, priority: 4 }, "low-prio", makePorts(202, () => t, alive));
-    const high = new HostAdmissionQueue({ ...base, priority: 2 }, "high-prio", makePorts(203, () => t, alive));
+    const holder = new HostAdmissionQueue({ ...base, priority: 10 }, "holder", makePorts(201, () => t, alive));
+    const low = new HostAdmissionQueue({ ...base, priority: 60 }, "low-prio", makePorts(202, () => t, alive));
+    const high = new HostAdmissionQueue({ ...base, priority: 20 }, "high-prio", makePorts(203, () => t, alive));
 
     const held = await holder.tryAcquire();
     assert.equal(held.kind, "acquired");
 
-    // Both low and high enqueue at t=0: high (priority 2) ranks ahead of low (priority 4).
+    // Both low (60) and high (20) enqueue at t=0: high ranks ahead of low.
     await low.tryAcquire();
     const highWait1 = await high.tryAcquire();
     const lowWait1 = await low.tryAcquire();
@@ -75,10 +75,10 @@ describe("HostAdmissionQueue", () => {
     assert.equal(highWait1.rank, 1);
     assert.equal(lowWait1.rank, 2);
 
-    // Advance 45 minutes: low (priority 4 -> effective 1) now beats a freshly arrived priority 2 waiter!
+    // Advance 45 minutes: low (priority 60, overdue) beats a freshly arrived priority 20 waiter!
     await high.leave();
     t += 45 * 60_000;
-    const freshHigh = new HostAdmissionQueue({ ...base, priority: 2 }, "fresh-high", makePorts(203, () => t, alive));
+    const freshHigh = new HostAdmissionQueue({ ...base, priority: 20 }, "fresh-high", makePorts(203, () => t, alive));
     await freshHigh.tryAcquire();
     await held.lease.release();
 
@@ -98,19 +98,18 @@ describe("HostAdmissionQueue", () => {
     await writeFile(join(queueDir, "slot-1.json"), JSON.stringify({ pid: 999999, repo: "dead", acquiredAtMs: t - 10_000 }));
     await writeFile(join(queueDir, "ticket-888888.json"), JSON.stringify({ pid: 888888, repo: "dead-waiter", priority: 1, queuedAtMs: t - 60_000 }));
 
-    const q = new HostAdmissionQueue({ dir: queueDir, slots: 1, priority: 5, agingMinutes: 15 }, "live-repo", makePorts(301, () => t, alive));
+    const q = new HostAdmissionQueue({ dir: queueDir, slots: 1, priority: 5, maxWaitMinutes: 45 }, "live-repo", makePorts(301, () => t, alive));
     assert.equal(await q.countActiveSlots(), 0);
     const res = await q.tryAcquire();
     assert.equal(res.kind, "acquired");
     await res.lease.release();
   });
 
-  it("computes effectivePriorityOf cleanly with aging enabled or disabled", () => {
-    const ticket = { pid: 1, repo: "r", priority: 5, queuedAtMs: 0 };
-    assert.equal(effectivePriorityOf(ticket, 14 * 60_000, 15), 5);
-    assert.equal(effectivePriorityOf(ticket, 15 * 60_000, 15), 4);
-    assert.equal(effectivePriorityOf(ticket, 60 * 60_000, 15), 1);
-    assert.equal(effectivePriorityOf(ticket, 60 * 60_000, 0), 5);
+  it("evaluates isTicketOverdue cleanly with maxWaitMinutes enabled or disabled", () => {
+    const ticket = { queuedAtMs: 0 };
+    assert.equal(isTicketOverdue(ticket, 44 * 60_000, 45), false);
+    assert.equal(isTicketOverdue(ticket, 45 * 60_000, 45), true);
+    assert.equal(isTicketOverdue(ticket, 120 * 60_000, 0), false);
   });
 
   // Real multi-process OS concurrency regression: open("wx")+writeFile had a 0-byte visibility window
@@ -122,7 +121,7 @@ describe("HostAdmissionQueue", () => {
       import { appendFileSync } from "node:fs";
       import { HostAdmissionQueue } from ${JSON.stringify(HOST_QUEUE_MODULE)};
       const [qDir, logPath, repo, prio] = process.argv.slice(1);
-      const q = new HostAdmissionQueue({ dir: qDir, slots: 2, priority: Number(prio), agingMinutes: 15 }, repo);
+      const q = new HostAdmissionQueue({ dir: qDir, slots: 2, priority: Number(prio), maxWaitMinutes: 45 }, repo);
       for (let i = 0; i < 10; i += 1) {
         let res = await q.tryAcquire();
         while (res.kind !== "acquired") {
@@ -173,7 +172,7 @@ describe("HostAdmissionQueue", () => {
     const killDir = join(queueDir, "kill");
     const victimScript = `
       import { HostAdmissionQueue } from ${JSON.stringify(HOST_QUEUE_MODULE)};
-      const q = new HostAdmissionQueue({ dir: process.argv[1], slots: 1, priority: 1, agingMinutes: 15 }, "victim");
+      const q = new HostAdmissionQueue({ dir: process.argv[1], slots: 1, priority: 1, maxWaitMinutes: 45 }, "victim");
       const res = await q.tryAcquire();
       if (res.kind !== "acquired") process.exit(2);
       process.stdout.write("HELD\\n");
@@ -190,7 +189,7 @@ describe("HostAdmissionQueue", () => {
           if (chunk.toString("utf8").includes("HELD")) resolve();
         });
       });
-      const survivor = new HostAdmissionQueue({ dir: killDir, slots: 1, priority: 2, agingMinutes: 15 }, "survivor");
+      const survivor = new HostAdmissionQueue({ dir: killDir, slots: 1, priority: 2, maxWaitMinutes: 45 }, "survivor");
       assert.equal((await survivor.tryAcquire()).kind, "waiting");
       victim.kill("SIGKILL");
       await new Promise<void>((resolve) => victim.on("exit", () => resolve()));

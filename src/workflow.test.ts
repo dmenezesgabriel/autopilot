@@ -430,17 +430,17 @@ describe("finish checks and session guards with extends", () => {
 
     assert.equal(parse("").queue, null);
     assert.equal(parse("preflight: { queue: { slots: 0, priority: 2 } }").queue, null);
-    const q = parse("preflight: { queue: { slots: 4, priority: 2, aging_minutes: 20, dir: /tmp/custom-q } }").queue;
-    assert.deepEqual(q, { dir: "/tmp/custom-q", slots: 4, priority: 2, agingMinutes: 20 });
+    const q = parse("preflight: { queue: { slots: 4, priority: 2, max_wait_minutes: 60, dir: /tmp/custom-q } }").queue;
+    assert.deepEqual(q, { dir: "/tmp/custom-q", slots: 4, priority: 2, maxWaitMinutes: 60 });
     assert.throws(() => parse("preflight: { queue: { slots: -1 } }"), /preflight\.queue\.slots/);
 
     const dir = await mkdtemp(join(tmpdir(), "wf-queue-extends-"));
     try {
-      await writeFile(join(dir, "base.yaml"), "version: 1\npreflight:\n  max_load: 24\n  queue: { slots: 4, aging_minutes: 15, dir: /tmp/shared-q }\n");
+      await writeFile(join(dir, "base.yaml"), "version: 1\npreflight:\n  max_load: 24\n  queue: { slots: 4, max_wait_minutes: 45, dir: /tmp/shared-q }\n");
       await writeFile(join(dir, "autopilot.yaml"), "version: 1\nextends: base.yaml\npreflight:\n  queue: { priority: 3 }\n");
       const merged = await loadWorkflow(join(dir, "autopilot.yaml"), true);
       assert.equal(merged.maxLoad, 24);
-      assert.deepEqual(merged.queue, { dir: "/tmp/shared-q", slots: 4, priority: 3, agingMinutes: 15 });
+      assert.deepEqual(merged.queue, { dir: "/tmp/shared-q", slots: 4, priority: 3, maxWaitMinutes: 45 });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

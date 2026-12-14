@@ -70,7 +70,7 @@ preflight:
   # queue:                         # optional daemonless host-wide priority queue & slot cap across loops
   #   slots: 4                     # max concurrent autopilot sessions host-wide (0: off)
   #   priority: ${D.preflight.queue.priority}                 # lower number = higher priority (e.g. 1 ahead of 2)
-  #   aging_minutes: ${D.preflight.queue.agingMinutes}            # minutes waited per 1-point boost so lower-priority repos never starve (0: off)
+  #   max_wait_minutes: ${D.preflight.queue.maxWaitMinutes}         # wait minutes before promoting overdue waiters in FIFO order (0: off)
   wrappers: []                     # external job-queue wrapper programs a new session waits for
   #  - program: my-job-queue       # executable basename (direct or run via a shell)
   #    ignore_args: [--status]     # leading arguments that inspect and exit without queuing work

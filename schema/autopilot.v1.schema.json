@@ -457,11 +457,11 @@
               "default": 50,
               "description": "Base admission priority rank (lower number = higher priority, e.g. 1 ahead of 2)."
             },
-            "aging_minutes": {
+            "max_wait_minutes": {
               "type": "number",
               "minimum": 0,
-              "default": 15,
-              "description": "Minutes waited per 1-point priority boost so lower-priority repos never starve (0 disables aging)."
+              "default": 45,
+              "description": "Wait minutes before a lower-priority waiter is promoted ahead of non-overdue waiters in FIFO order (0 disables)."
             }
           }
         },

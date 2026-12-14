@@ -254,23 +254,23 @@ function maxLoadLimit(preflight: Obj, where: string): number | null {
   return raw;
 }
 
-/** `preflight.queue`: optional daemonless host-wide admission slot cap, priority rank, and anti-starvation aging. */
+/** `preflight.queue`: optional daemonless host-wide admission slot cap, priority rank, and starvation cap. */
 function parseHostQueue(preflight: Obj, where: string): HostQueueConfig | null {
   const raw = preflight["queue"];
   if (raw === undefined) return null;
   const at = `${where}.queue`;
   const obj = asObject(raw, at);
-  onlyKeys(obj, ["dir", "slots", "priority", "aging_minutes"], at);
+  onlyKeys(obj, ["dir", "slots", "priority", "max_wait_minutes"], at);
   const slots = number(obj, "slots", at, WORKFLOW_DEFAULTS.preflight.queue.slots);
   if (!Number.isInteger(slots) || slots < 0) return fail(`${at}.slots`, "an integer 0 or above", slots);
   const priority = number(obj, "priority", at, WORKFLOW_DEFAULTS.preflight.queue.priority);
   if (!Number.isInteger(priority)) return fail(`${at}.priority`, "an integer", priority);
-  const agingMinutes = number(obj, "aging_minutes", at, WORKFLOW_DEFAULTS.preflight.queue.agingMinutes);
-  if (agingMinutes < 0) return fail(`${at}.aging_minutes`, "a number 0 or above", agingMinutes);
+  const maxWaitMinutes = number(obj, "max_wait_minutes", at, WORKFLOW_DEFAULTS.preflight.queue.maxWaitMinutes);
+  if (maxWaitMinutes < 0) return fail(`${at}.max_wait_minutes`, "a number 0 or above", maxWaitMinutes);
   const rawDir = optionalText(obj, "dir", at);
   const dir = rawDir === null ? defaultHostQueueDir() : rawDir === "~" || rawDir.startsWith("~/") ? join(homedir(), rawDir.slice(2)) : rawDir;
   if (slots === 0) return null;
-  return { dir, slots, priority, agingMinutes };
+  return { dir, slots, priority, maxWaitMinutes };
 }
 
 /** `preflight.memory_stall_pct`: a share of the last minute, 0 to 100. */
