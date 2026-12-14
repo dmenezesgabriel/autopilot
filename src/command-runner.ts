@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
 import type { LoopEvent } from "./event-registry.ts";
+import { SCRATCH_ENV_VAR, scratchDirFor } from "./session-scratch.ts";
 
 export type RunContext = {
   repoRoot: string;
@@ -196,6 +197,7 @@ async function runForEvent(
     AUTOPILOT_EVENT_TYPE: event.type,
     AUTOPILOT_REPO: context.repoRoot,
     AUTOPILOT_RUN_DIR: context.runDir,
+    [SCRATCH_ENV_VAR]: scratchDirFor(context.runDir),
     AUTOPILOT_ENV: envFile,
     AUTOPILOT_OUTPUT: outputFile,
     ...(typeof event["head"] === "string" ? { AUTOPILOT_HEAD: event["head"] } : {}),

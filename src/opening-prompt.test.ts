@@ -48,4 +48,15 @@ describe("openingPrompt", () => {
     assert.equal(blocks.length, 4);
     assert.match(blocks[3]?.type === "text" ? blocks[3].text : "", /^Open orders from the orchestrator\.[\s\S]*\n- 4: Fix DEF-201 first\.$/);
   });
+
+  it("includes the session-owned AUTOPILOT_SCRATCH directory block when scratchDir is provided", async () => {
+    const scratch = join(dir, ".autopilot-run", "scratch");
+    const blocks = await openingPrompt(file, ["Rule one."], [], scratch);
+
+    assert.equal(blocks.length, 4);
+    assert.match(
+      blocks[2]?.type === "text" ? blocks[2].text : "",
+      new RegExp(`Ephemeral scratch directory for this session: .*\\(\\$AUTOPILOT_SCRATCH, on disk`),
+    );
+  });
 });

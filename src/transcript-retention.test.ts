@@ -15,7 +15,7 @@ afterEach(async () => {
 });
 
 describe("compressOldTranscripts", () => {
-  it("keeps the newest N raw transcripts and gzips older ones losslessly, leaving other files untouched", async () => {
+  it("keeps the newest N small raw transcripts and gzips older ones losslessly, leaving other files untouched", async () => {
     const names = [
       "acp-2026-12-01T00-00-00.000Z.jsonl",
       "acp-2026-12-02T00-00-00.000Z.jsonl",
@@ -44,7 +44,21 @@ describe("compressOldTranscripts", () => {
     assert.equal(restored, `payload-for-${names[0]}\n`.repeat(50));
   });
 
-  it("does nothing when raw transcript count is at or below keepRaw, or when the directory does not exist", async () => {
+  it("gzips oversized finished transcripts immediately even when within the newest keepRaw count", async () => {
+    const small = "acp-2026-12-04T00-00-00.000Z.jsonl";
+    const big = "acp-2026-12-04T01-00-00.000Z.jsonl";
+    const bigPayload = "x".repeat(4096);
+    await writeFile(join(dir, small), "small\n");
+    await writeFile(join(dir, big), bigPayload);
+
+    const compressed = await compressOldTranscripts(dir, 10, 1024);
+
+    assert.equal(compressed, 1);
+    assert.deepEqual((await readdir(dir)).sort(), [small, `${big}.gz`]);
+    assert.equal(gunzipSync(await readFile(join(dir, `${big}.gz`))).toString("utf8"), bigPayload);
+  });
+
+  it("does nothing when raw transcript count is at or below keepRaw and below maxRawBytes, or when the directory does not exist", async () => {
     await writeFile(join(dir, "acp-2026-12-01T00-00-00.000Z.jsonl"), "hello\n");
     assert.equal(await compressOldTranscripts(dir, 2), 0);
     assert.deepEqual(await readdir(dir), ["acp-2026-12-01T00-00-00.000Z.jsonl"]);

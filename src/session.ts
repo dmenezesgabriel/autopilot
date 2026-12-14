@@ -31,6 +31,7 @@ import { compressOldTranscripts } from "./transcript-retention.ts";
 import { executeModeOf } from "./workflow.ts";
 import { evaluateFinishChecks, runFinishCheckCommand } from "./finish-checks.ts";
 import { captureSessionGuards, defaultSessionGuardPorts, teardownSessionGuards } from "./session-guards.ts";
+import { prepareSessionScratch, SCRATCH_ENV_VAR } from "./session-scratch.ts";
 
 const BACKGROUND_POLL_MS = 10_000;
 
@@ -78,6 +79,7 @@ export async function openingPrompt(
   promptFile: string,
   standingRules: string[],
   openOrders: Order[],
+  scratchDir?: string,
 ): Promise<PromptBlock[]> {
   const text = await readFile(promptFile, "utf8");
   const blocks: PromptBlock[] = [
@@ -91,6 +93,12 @@ export async function openingPrompt(
     },
     { type: "text", text: `Follow ${basename(promptFile)} (attached).` },
   ];
+  if (scratchDir !== undefined) {
+    blocks.push({
+      type: "text",
+      text: `Ephemeral scratch directory for this session: ${scratchDir} ($${SCRATCH_ENV_VAR}, on disk — not /tmp). Write captures, temp logs, and scratch artifacts there; autopilot clears it automatically when the next session starts.`,
+    });
+  }
   if (standingRules.length > 0) {
     blocks.push({ type: "text", text: standingRules.join("\n") });
   }
@@ -109,6 +117,8 @@ type Session = {
   askServer: McpToolServer | null;
   /** The mark every process of this session carries, so what it leaves running can be found and ended. */
   mark: string;
+  /** On-disk ephemeral scratch directory rotated at each session start (`AUTOPILOT_SCRATCH`). */
+  scratchDir: string;
 };
 
 function askServerOf(context: LoopContext, ledger: ActivityLedger): McpToolServer {
@@ -130,7 +140,7 @@ function askServerOf(context: LoopContext, ledger: ActivityLedger): McpToolServe
  * watcher reads it and feeds the exit back through the same handler a frame
  * would have used.
  */
-function openSession(context: LoopContext, choice: SessionChoice): Session {
+function openSession(context: LoopContext, choice: SessionChoice, scratchDir: string): Session {
   const stamp = new Date().toISOString().replaceAll(":", "-");
   const mark = newSessionMark(context.runDir.path);
   const spawned = spawnAcpAgent(
@@ -138,7 +148,7 @@ function openSession(context: LoopContext, choice: SessionChoice): Session {
     join(context.runDir.path, `acp-${stamp}.jsonl`),
     choice.command,
     choice.profile.launchArgs,
-    { ...choice.profile.launchEnv(process.env), [SESSION_MARK]: mark },
+    { ...choice.profile.launchEnv(process.env), [SESSION_MARK]: mark, [SCRATCH_ENV_VAR]: scratchDir },
   );
   const ledger = new ActivityLedger();
   const handlers = buildHandlers({
@@ -167,6 +177,7 @@ function openSession(context: LoopContext, choice: SessionChoice): Session {
       : null,
     askServer: choice.profile.questionsByTool ? askServerOf(context, ledger) : null,
     mark,
+    scratchDir,
   };
 }
 
@@ -246,7 +257,7 @@ async function startAgentSession(
 async function iterationDepsOf(
   context: LoopContext,
   choice: SessionChoice,
-  { spawned, agent, ledger, probeShellExits, mark }: Session,
+  { spawned, agent, ledger, probeShellExits, mark, scratchDir }: Session,
   row?: string,
 ): Promise<IterationDeps> {
   const walk = chainSessionOf(context, choice, agent);
@@ -258,7 +269,7 @@ async function iterationDepsOf(
     clock: systemClock,
     askReply: (why, last) => context.mailbox.askReply(why, last),
     emit: context.emit,
-    openingPrompt: await openingPrompt(promptFileOf(context), context.workflow.rules, await sessionOrders.opening()),
+    openingPrompt: await openingPrompt(promptFileOf(context), context.workflow.rules, await sessionOrders.opening(), scratchDir),
     newOrders: () => sessionOrders.news(),
     planFollowUp: planFollowUpOf(context),
     planEndsWithTurn: choice.profile.exitPlan === null,
@@ -330,10 +341,11 @@ export async function runSession(
   choice: SessionChoice,
   row?: string,
 ): Promise<IterationOutcome> {
+  const scratchDir = await prepareSessionScratch(context.runDir.path);
   const guardPorts = { ...defaultSessionGuardPorts, emit: context.emit };
   const guardContext = { repoRoot: context.repoRoot, runDir: context.runDir.path, workflowEnv: context.workflow.env };
   const guardBaselines = await captureSessionGuards(context.workflow.sessionGuards, guardContext, guardPorts);
-  const session = openSession(context, choice);
+  const session = openSession(context, choice, scratchDir);
   let tornDown = false;
   const teardown = async (timing = REAP_TIMING): Promise<void> => {
     if (tornDown) return;

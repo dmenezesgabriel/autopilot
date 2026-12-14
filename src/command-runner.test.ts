@@ -196,12 +196,12 @@ describe("hardened command runner (SIGTERM grace, leaked-FD guard, bounded captu
     assert.deepEqual(parsed, { FOO: "bar", MSG: "line 1\nline 2" });
 
     const sideEffects = await runCommand(
-      'echo "NEXT_ENV=hello" >> "$AUTOPILOT_ENV"; printf "SUMMARY<<END\\nmulti\\nline\\nEND\\n" >> "$AUTOPILOT_OUTPUT"',
+      'echo "NEXT_ENV=hello" >> "$AUTOPILOT_ENV"; printf "SUMMARY<<END\\nmulti\\nline\\nEND\\n" >> "$AUTOPILOT_OUTPUT"; printf "SCRATCH=%s\\n" "$AUTOPILOT_SCRATCH" >> "$AUTOPILOT_OUTPUT"',
       { ...EVENT, row: "R-7" },
       10_000,
       { ...context(), env: { EXTRA_FLAG: "yes" } },
     );
     assert.deepEqual(sideEffects.env, { NEXT_ENV: "hello" });
-    assert.deepEqual(sideEffects.outputs, { SUMMARY: "multi\nline" });
+    assert.deepEqual(sideEffects.outputs, { SUMMARY: "multi\nline", SCRATCH: join(dir, ".run", "scratch") });
   });
 });
