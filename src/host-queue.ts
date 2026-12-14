@@ -1,4 +1,5 @@
-import { mkdir, open, readdir, rm, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { link, mkdir, open, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readTextIfPresent } from "./optional-file.ts";
@@ -20,6 +21,14 @@ export type QueueTicket = {
   repo: string;
   priority: number;
   queuedAtMs: number;
+  token: string;
+};
+
+type SlotRecord = {
+  pid: number;
+  repo: string;
+  acquiredAtMs: number;
+  token: string;
 };
 
 export type QueueSlotLease = {
@@ -78,7 +87,7 @@ export const defaultHostQueuePorts: HostQueuePorts = {
  * Computes a ticket's current effective priority (lower = higher priority). Every `agingMinutes` waited
  * improves effective priority by 1 so no repository can starve indefinitely behind higher-priority repos.
  */
-export function effectivePriorityOf(ticket: QueueTicket, nowMs: number, agingMinutes: number): number {
+export function effectivePriorityOf(ticket: Pick<QueueTicket, "priority" | "queuedAtMs">, nowMs: number, agingMinutes: number): number {
   if (agingMinutes <= 0) return ticket.priority;
   const waitedMs = Math.max(0, nowMs - ticket.queuedAtMs);
   const boost = Math.floor(waitedMs / (agingMinutes * 60_000));
@@ -93,16 +102,23 @@ function compareTickets(a: QueueTicket, b: QueueTicket, nowMs: number, agingMinu
   return a.pid - b.pid;
 }
 
+function makeToken(pid: number): string {
+  return `${pid}-${randomBytes(6).toString("hex")}`;
+}
+
 /**
  * Daemonless, crash-safe host-wide priority queue with anti-starvation aging.
  *
- * Uses atomic `O_CREAT | O_EXCL` slot lease files (`slot-<n>.json`) and per-waiter ticket files
- * (`ticket-<pid>.json`) in a shared host directory. Stale files left by crashed or SIGKILL'd loops are
- * scavenged via PID liveness probes (`kill(pid, 0)`), so no daemon is needed and a dead loop never leaks
- * a slot or blocks the queue.
+ * Concurrency safety relies on three POSIX-atomic primitives (zero daemon, zero native addons):
+ * 1. Slot leases are written whole to a temp file and linked into `slot-<n>.json` via `link(2)` (`EEXIST`),
+ *    so a concurrent reader never observes a 0-byte or half-written slot file.
+ * 2. Waiting tickets are written to a temp file and swapped into `ticket-<pid>.json` via `rename(2)`.
+ * 3. Dead-PID scavenging claims an exclusive per-lease marker (`.reap-<token>` via `O_CREAT|O_EXCL`) before
+ *    unlinking a dead file, eliminating ABA/TOCTOU races where two scavengers race to unlink a re-acquired slot.
  */
 export class HostAdmissionQueue {
   private queuedAtMs: number | null = null;
+  private ticketToken: string | null = null;
 
   constructor(
     private readonly config: HostQueueConfig,
@@ -124,14 +140,18 @@ export class HostAdmissionQueue {
   async tryAcquire(): Promise<QueueTryResult> {
     await mkdir(this.config.dir, { recursive: true, mode: 0o700 });
     const nowMs = this.ports.now();
-    if (this.queuedAtMs === null) this.queuedAtMs = nowMs;
+    if (this.queuedAtMs === null) {
+      this.queuedAtMs = nowMs;
+      this.ticketToken = makeToken(this.ports.pid);
+    }
     const mine: QueueTicket = {
       pid: this.ports.pid,
       repo: this.repo,
       priority: this.config.priority,
       queuedAtMs: this.queuedAtMs,
+      token: this.ticketToken ?? makeToken(this.ports.pid),
     };
-    await this.writeTicket(mine);
+    await this.writeTicketAtomically(mine);
 
     const activeSlots = await this.scanLiveSlots();
     const tickets = await this.scanLiveTickets(mine);
@@ -162,6 +182,7 @@ export class HostAdmissionQueue {
   /** Removes this loop's waiting ticket and resets its enqueue timestamp (called on admission, stop, or pause). */
   async leave(): Promise<void> {
     this.queuedAtMs = null;
+    this.ticketToken = null;
     await rm(this.ticketPath(this.ports.pid), { force: true }).catch(() => undefined);
   }
 
@@ -173,8 +194,15 @@ export class HostAdmissionQueue {
     return join(this.config.dir, `slot-${slot}.json`);
   }
 
-  private async writeTicket(ticket: QueueTicket): Promise<void> {
-    await writeFile(this.ticketPath(ticket.pid), `${JSON.stringify(ticket)}\n`, { mode: 0o600 });
+  private async writeTicketAtomically(ticket: QueueTicket): Promise<void> {
+    const tmp = join(this.config.dir, `.tmp-ticket-${ticket.pid}-${randomBytes(4).toString("hex")}`);
+    try {
+      await writeFile(tmp, `${JSON.stringify(ticket)}\n`, { mode: 0o600 });
+      await rename(tmp, this.ticketPath(ticket.pid));
+    } catch (error) {
+      await rm(tmp, { force: true }).catch(() => undefined);
+      throw error;
+    }
   }
 
   private async scanLiveSlots(): Promise<Set<number>> {
@@ -185,12 +213,16 @@ export class HostAdmissionQueue {
       if (match === null) continue;
       const slotNum = Number(match[1]);
       const fullPath = join(this.config.dir, name);
-      const pid = await this.readOwnerPid(fullPath);
-      if (pid !== null && this.ports.isAlive(pid)) {
+      const record = await this.readSlotRecord(fullPath);
+      if (record === null) continue;
+      if (this.ports.isAlive(record.pid)) {
         live.add(slotNum);
         continue;
       }
-      await rm(fullPath, { force: true }).catch(() => undefined);
+      await this.scavengeDeadFile(fullPath, `slot-${slotNum}-${record.token}`, async () => {
+        const current = await this.readSlotRecord(fullPath);
+        return current !== null && current.token === record.token && !this.ports.isAlive(current.pid);
+      });
     }
     return live;
   }
@@ -204,50 +236,90 @@ export class HostAdmissionQueue {
       if (match === null) continue;
       const fullPath = join(this.config.dir, name);
       const ticket = await this.readTicket(fullPath);
-      if (ticket !== null && this.ports.isAlive(ticket.pid)) {
+      if (ticket === null) continue;
+      if (this.ports.isAlive(ticket.pid)) {
         if (ticket.pid === mine.pid) sawMine = true;
         tickets.push(ticket);
         continue;
       }
-      await rm(fullPath, { force: true }).catch(() => undefined);
+      await this.scavengeDeadFile(fullPath, `ticket-${ticket.pid}-${ticket.token}`, async () => {
+        const current = await this.readTicket(fullPath);
+        return current !== null && current.token === ticket.token && !this.ports.isAlive(current.pid);
+      });
     }
     if (!sawMine) tickets.push(mine);
     return tickets;
   }
 
-  private async claimFreeSlot(activeSlots: Set<number>, nowMs: number): Promise<QueueSlotLease | null> {
-    const payload = `${JSON.stringify({ pid: this.ports.pid, repo: this.repo, acquiredAtMs: nowMs })}\n`;
-    for (let slot = 1; slot <= this.config.slots; slot += 1) {
-      if (activeSlots.has(slot)) continue;
-      const path = this.slotPath(slot);
-      try {
-        const handle = await open(path, "wx", 0o600);
-        try {
-          await handle.writeFile(payload);
-        } finally {
-          await handle.close();
-        }
-        return {
-          slot,
-          path,
-          release: async () => {
-            await rm(path, { force: true }).catch(() => undefined);
-          },
-        };
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
-        throw error;
+  /**
+   * Claims an exclusive `.reap-<reapKey>` guard (`O_CREAT|O_EXCL`) before unlinking a dead file so two
+   * concurrent scavengers can never unlink a slot/ticket that was already reclaimed by a new live process.
+   */
+  private async scavengeDeadFile(
+    targetPath: string,
+    reapKey: string,
+    stillDead: () => Promise<boolean>,
+  ): Promise<void> {
+    const marker = join(this.config.dir, `.reap-${reapKey}`);
+    let acquired = false;
+    try {
+      const handle = await open(marker, "wx", 0o600);
+      acquired = true;
+      await handle.close();
+      if (await stillDead()) {
+        await rm(targetPath, { force: true }).catch(() => undefined);
       }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") return;
+    } finally {
+      if (acquired) await rm(marker, { force: true }).catch(() => undefined);
     }
-    return null;
   }
 
-  private async readOwnerPid(path: string): Promise<number | null> {
+  private async claimFreeSlot(activeSlots: Set<number>, nowMs: number): Promise<QueueSlotLease | null> {
+    const token = makeToken(this.ports.pid);
+    const record: SlotRecord = { pid: this.ports.pid, repo: this.repo, acquiredAtMs: nowMs, token };
+    const tmp = join(this.config.dir, `.tmp-slot-${token}`);
+    try {
+      await writeFile(tmp, `${JSON.stringify(record)}\n`, { mode: 0o600 });
+      for (let slot = 1; slot <= this.config.slots; slot += 1) {
+        if (activeSlots.has(slot)) continue;
+        const path = this.slotPath(slot);
+        try {
+          await link(tmp, path);
+          return {
+            slot,
+            path,
+            release: async () => {
+              const current = await this.readSlotRecord(path);
+              if (current === null || current.token === token) {
+                await rm(path, { force: true }).catch(() => undefined);
+              }
+            },
+          };
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
+          throw error;
+        }
+      }
+      return null;
+    } finally {
+      await rm(tmp, { force: true }).catch(() => undefined);
+    }
+  }
+
+  private async readSlotRecord(path: string): Promise<SlotRecord | null> {
     const raw = await readTextIfPresent(path);
     if (raw === null) return null;
     try {
-      const parsed = JSON.parse(raw) as { pid?: unknown };
-      return typeof parsed.pid === "number" ? parsed.pid : null;
+      const parsed = JSON.parse(raw) as Partial<SlotRecord>;
+      if (typeof parsed.pid !== "number") return null;
+      return {
+        pid: parsed.pid,
+        repo: typeof parsed.repo === "string" ? parsed.repo : "",
+        acquiredAtMs: typeof parsed.acquiredAtMs === "number" ? parsed.acquiredAtMs : 0,
+        token: typeof parsed.token === "string" ? parsed.token : `${parsed.pid}`,
+      };
     } catch {
       return null;
     }
@@ -271,6 +343,7 @@ export class HostAdmissionQueue {
         repo: parsed.repo,
         priority: parsed.priority,
         queuedAtMs: parsed.queuedAtMs,
+        token: typeof parsed.token === "string" ? parsed.token : `${parsed.pid}-${parsed.queuedAtMs}`,
       };
     } catch {
       return null;

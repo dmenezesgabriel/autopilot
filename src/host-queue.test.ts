@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { HostAdmissionQueue, effectivePriorityOf, type HostQueueConfig, type HostQueuePorts } from "./host-queue.ts";
+
+const HOST_QUEUE_MODULE = join(dirname(fileURLToPath(import.meta.url)), "host-queue.ts");
 
 let queueDir = "";
 
@@ -107,5 +111,94 @@ describe("HostAdmissionQueue", () => {
     assert.equal(effectivePriorityOf(ticket, 15 * 60_000, 15), 4);
     assert.equal(effectivePriorityOf(ticket, 60 * 60_000, 15), 1);
     assert.equal(effectivePriorityOf(ticket, 60 * 60_000, 0), 5);
+  });
+
+  // Real multi-process OS concurrency regression: open("wx")+writeFile had a 0-byte visibility window
+  // where a concurrent scanner deleted a live slot (reproduced 5/150 overlaps before switching to link(2) + .reap-<token>).
+  it("enforces mutual exclusion under real multi-process contention and recovers immediately after SIGKILL", async () => {
+    const stressDir = join(queueDir, "stress");
+    const logFile = join(queueDir, "stress.log");
+    const workerScript = `
+      import { appendFileSync } from "node:fs";
+      import { HostAdmissionQueue } from ${JSON.stringify(HOST_QUEUE_MODULE)};
+      const [qDir, logPath, repo, prio] = process.argv.slice(1);
+      const q = new HostAdmissionQueue({ dir: qDir, slots: 2, priority: Number(prio), agingMinutes: 15 }, repo);
+      for (let i = 0; i < 10; i += 1) {
+        let res = await q.tryAcquire();
+        while (res.kind !== "acquired") {
+          await new Promise((r) => setTimeout(r, 3));
+          res = await q.tryAcquire();
+        }
+        appendFileSync(logPath, JSON.stringify({ op: "enter", pid: process.pid, slot: res.lease.slot }) + "\\n");
+        await new Promise((r) => setTimeout(r, 8));
+        appendFileSync(logPath, JSON.stringify({ op: "exit", pid: process.pid, slot: res.lease.slot }) + "\\n");
+        await res.lease.release();
+      }
+    `;
+    const workers = Array.from({ length: 6 }, (_, i) =>
+      spawn(
+        process.execPath,
+        ["--experimental-transform-types", "--no-warnings", "-e", workerScript, stressDir, logFile, `repo-${i}`, String((i % 3) + 1)],
+        { stdio: "ignore" },
+      ),
+    );
+    await Promise.all(
+      workers.map((child) => new Promise<void>((resolve, reject) => child.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`worker exited ${code}`)))))),
+    );
+
+    const events = (await readFile(logFile, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { op: "enter" | "exit"; pid: number; slot: number });
+    let active = 0;
+    let maxActive = 0;
+    let slotOverlap = 0;
+    const held = new Map<number, number>();
+    for (const event of events) {
+      if (event.op === "enter") {
+        active += 1;
+        if (active > maxActive) maxActive = active;
+        if (held.has(event.slot)) slotOverlap += 1;
+        held.set(event.slot, event.pid);
+        continue;
+      }
+      active -= 1;
+      held.delete(event.slot);
+    }
+    assert.equal(events.length, 120);
+    assert.ok(maxActive <= 2, `expected maxActive <= 2, got ${maxActive}`);
+    assert.equal(slotOverlap, 0);
+
+    // Real SIGKILL crash recovery
+    const killDir = join(queueDir, "kill");
+    const victimScript = `
+      import { HostAdmissionQueue } from ${JSON.stringify(HOST_QUEUE_MODULE)};
+      const q = new HostAdmissionQueue({ dir: process.argv[1], slots: 1, priority: 1, agingMinutes: 15 }, "victim");
+      const res = await q.tryAcquire();
+      if (res.kind !== "acquired") process.exit(2);
+      process.stdout.write("HELD\\n");
+      await new Promise(() => {});
+    `;
+    const victim = spawn(
+      process.execPath,
+      ["--experimental-transform-types", "--no-warnings", "-e", victimScript, killDir],
+      { stdio: ["ignore", "pipe", "ignore"] },
+    );
+    try {
+      await new Promise<void>((resolve) => {
+        victim.stdout.on("data", (chunk: Buffer) => {
+          if (chunk.toString("utf8").includes("HELD")) resolve();
+        });
+      });
+      const survivor = new HostAdmissionQueue({ dir: killDir, slots: 1, priority: 2, agingMinutes: 15 }, "survivor");
+      assert.equal((await survivor.tryAcquire()).kind, "waiting");
+      victim.kill("SIGKILL");
+      await new Promise<void>((resolve) => victim.on("exit", () => resolve()));
+      const recovered = await survivor.tryAcquire();
+      assert.equal(recovered.kind, "acquired");
+      await recovered.lease.release();
+    } finally {
+      if (victim.exitCode === null && victim.signalCode === null) victim.kill("SIGKILL");
+    }
   });
 });
