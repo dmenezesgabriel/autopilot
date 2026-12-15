@@ -505,7 +505,7 @@ describe("runIteration", () => {
     assert.ok(!agent.promptTexts()[1]?.includes("null"));
   });
 
-  it("halts, reporting the work, when a background command outlives its ceiling", async () => {
+  it("ends the iteration as stalled, not a loop halt, when a background command outlives its ceiling", async () => {
     const { deps, clock, events } = build((parts) => [
       () => {
         parts.ledger.apply({ type: "mode_changed", mode: "bypass" });
@@ -526,7 +526,7 @@ describe("runIteration", () => {
     const outcome = await runIteration(deps);
 
     assert.deepEqual(outcome, {
-      kind: "halted",
+      kind: "stalled",
       reason: "background work outlived its ceiling",
     });
     assert.ok(events.some((entry) => isDeepStrictEqual(entry, {
@@ -600,7 +600,7 @@ describe("runIteration", () => {
     const outcome = await runIteration(deps);
 
     assert.deepEqual(outcome, {
-      kind: "halted",
+      kind: "stalled",
       reason: "background work outlived its ceiling",
     });
     assert.ok(probes > 0);
@@ -928,7 +928,7 @@ describe("runIteration turn census", () => {
     assert.equal(events.some((e) => e.type === "awaiting_work"), false);
   });
 
-  it("halts when a descendant background job outlives the background ceiling", async () => {
+  it("ends the iteration as stalled when a descendant background job outlives the background ceiling", async () => {
     const job = { pid: 77, ppid: 10, command: "bash scripts/hung.sh", startedThisTurn: true, startedThisSession: true, descendant: true };
     const { deps, events } = build((parts) => [
       () => {
@@ -941,7 +941,7 @@ describe("runIteration turn census", () => {
 
     const outcome = await runIteration(deps);
 
-    assert.deepEqual(outcome, { kind: "halted", reason: "background work outlived its ceiling" });
+    assert.deepEqual(outcome, { kind: "stalled", reason: "background work outlived its ceiling" });
     assert.deepEqual(events.find((e) => e.type === "possibly_hung"), {
       type: "possibly_hung",
       running: ["bash scripts/hung.sh"],

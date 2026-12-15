@@ -471,6 +471,14 @@ async function sleepUntilUsable(
   }
 }
 
+/**
+ * A shell past the background ceiling ends the session, whose reaper stops it, and the loop goes on: a
+ * halt stopped all 3 such loops until a restart 35 s to 3 h 49 min later (2026-11-22..12-15), one after
+ * its row had shipped (ragnarok-offline 251d7cb, a hung CDP probe). The 134 waits that ended on their own
+ * all ended within 77 min. A stall, not a crash: a second in a row still halts the loop.
+ */
+const CEILING_STALL: IterationOutcome = { kind: "stalled", reason: "background work outlived its ceiling" };
+
 /** The turn ended while work it started still runs: wait for that work, then tell the agent how it ended. */
 async function awaitWork(deps: IterationDeps): Promise<Next> {
   const { ledger } = deps;
@@ -490,12 +498,7 @@ async function awaitWork(deps: IterationDeps): Promise<Next> {
       type: "possibly_hung",
       running: ledger.runningCommands(),
     });
-    return {
-      outcome: {
-        kind: "halted",
-        reason: "background work outlived its ceiling",
-      },
-    };
+    return { outcome: CEILING_STALL };
   }
   return reportFinished(ledger.drainFinishedShells());
 }
@@ -523,12 +526,7 @@ async function awaitDescendantWork(
         type: "possibly_hung",
         running: stillRunning.map((entry) => entry.command),
       });
-      return {
-        outcome: {
-          kind: "halted",
-          reason: "background work outlived its ceiling",
-        },
-      };
+      return { outcome: CEILING_STALL };
     }
     await deps.clock.sleep(Math.min(deps.timing.backgroundLivenessProbeMs, remaining));
     const steer = (await deps.pollSteer?.()) ?? null;

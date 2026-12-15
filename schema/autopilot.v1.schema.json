@@ -1322,7 +1322,7 @@
         },
         "iteration_stalled": {
           "type": "array",
-          "description": "The agent kept stopping without a commit (fields: reason).",
+          "description": "The agent kept stopping without a commit, or background work outlived its ceiling (fields: reason).",
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -1394,7 +1394,7 @@
         },
         "iteration_halted": {
           "type": "array",
-          "description": "An iteration ended by a halt (limit, refusal, setup failure, background work past its ceiling) (fields: reason).",
+          "description": "An iteration ended by a halt (limit, refusal, setup failure) (fields: reason).",
           "items": {
             "type": "object",
             "additionalProperties": false,
