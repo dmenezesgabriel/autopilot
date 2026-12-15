@@ -105,6 +105,67 @@ describe("HostAdmissionQueue", () => {
     await res.lease.release();
   });
 
+  it("orders by each ticket's own max_wait_minutes, so repos configured differently never both defer", async () => {
+    const alive = new Set([401, 402, 403]);
+    let t = 20_000_000;
+    const holder = new HostAdmissionQueue({ dir: queueDir, slots: 1, priority: 1, maxWaitMinutes: 45 }, "holder", makePorts(401, () => t, alive));
+    // `eager` would call `patient` overdue after 20 minutes; `patient` itself waits 60.
+    const eager = new HostAdmissionQueue({ dir: queueDir, slots: 1, priority: 1, maxWaitMinutes: 20 }, "eager", makePorts(402, () => t, alive));
+    const patient = new HostAdmissionQueue({ dir: queueDir, slots: 1, priority: 2, maxWaitMinutes: 60 }, "patient", makePorts(403, () => t, alive));
+
+    const held = await holder.tryAcquire();
+    assert.equal(held.kind, "acquired");
+    await patient.tryAcquire();
+    t += 30 * 60_000;
+    await eager.tryAcquire();
+    await held.lease.release();
+
+    const results = [await eager.tryAcquire(), await patient.tryAcquire()];
+    assert.deepEqual(results.map((r) => r.kind), ["acquired", "waiting"]);
+    if (results[0]?.kind === "acquired") await results[0].lease.release();
+    await patient.leave();
+  });
+
+  it("fills at most maxSlotsOverride slots on an attempt that passes one", async () => {
+    const alive = new Set([501, 502]);
+    const t = 30_000_000;
+    const base: Omit<HostQueueConfig, "priority"> = { dir: queueDir, slots: 4, maxWaitMinutes: 45 };
+    const first = new HostAdmissionQueue({ ...base, priority: 1 }, "first", makePorts(501, () => t, alive));
+    const second = new HostAdmissionQueue({ ...base, priority: 1 }, "second", makePorts(502, () => t, alive));
+
+    const a = await first.tryAcquire(1);
+    const b = await second.tryAcquire(1);
+
+    assert.equal(a.kind, "acquired");
+    assert.equal(b.kind, "waiting");
+    if (a.kind === "acquired") await a.lease.release();
+    await second.leave();
+  });
+
+  it("keeps a withdrawn waiter's starvation clock, and lets waiters behind it take the slot meanwhile", async () => {
+    const alive = new Set([601, 602, 603]);
+    let t = 40_000_000;
+    const base: Omit<HostQueueConfig, "priority"> = { dir: queueDir, slots: 1, maxWaitMinutes: 45 };
+    const holder = new HostAdmissionQueue({ ...base, priority: 1 }, "holder", makePorts(601, () => t, alive));
+    const top = new HostAdmissionQueue({ ...base, priority: 1 }, "top", makePorts(602, () => t, alive));
+    const behind = new HostAdmissionQueue({ ...base, priority: 9 }, "behind", makePorts(603, () => t, alive));
+
+    const held = await holder.tryAcquire();
+    assert.equal(held.kind, "acquired");
+    await top.tryAcquire();
+    await top.withdraw();
+    await held.lease.release();
+    const taken = await behind.tryAcquire();
+    assert.equal(taken.kind, "acquired");
+
+    t += 50 * 60_000;
+    const back = await top.tryAcquire();
+    assert.equal(back.kind, "waiting");
+    assert.equal(back.kind === "waiting" && back.overdue, true);
+    if (taken.kind === "acquired") await taken.lease.release();
+    await top.leave();
+  });
+
   it("evaluates isTicketOverdue cleanly with maxWaitMinutes enabled or disabled", () => {
     const ticket = { queuedAtMs: 0 };
     assert.equal(isTicketOverdue(ticket, 44 * 60_000, 45), false);

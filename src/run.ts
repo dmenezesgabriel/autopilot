@@ -175,12 +175,15 @@ async function runLoop(
   let current = startingChoice;
   for (;;) {
     await reloadWorkflow(context);
+    // Before preflight: a sleep until every limited model's mark expires must not hold a host queue slot.
+    current = await rotateIfLimited(context, await refreshChoice(choiceDeps(context), current));
     const ready = await waitUntilReady(preflightDeps(context));
     if (ready.kind !== "ready") {
       await context.emit({ type: ready.kind });
       return 0;
     }
     try {
+      // Again after preflight: `autopilot use` while it waited (a pause can last hours) picks this session's model.
       current = await refreshChoice(choiceDeps(context), current);
       current = await rotateIfLimited(context, current);
       const startHead = await context.git.head();

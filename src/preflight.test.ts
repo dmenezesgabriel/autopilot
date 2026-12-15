@@ -505,4 +505,97 @@ describe("waitUntilReady", () => {
       await rm(qDir, { recursive: true, force: true });
     }
   });
+
+  it("withdraws its ticket while a leftover holds it, so a lower-priority waiter takes the free slot", async () => {
+    const qDir = await mkdtemp(join(tmpdir(), "preflight-queue-"));
+    try {
+      const alive = new Set([2001, 2002, 2003]);
+      const ports = (pid: number) => ({ pid, now: () => 1_000_000, isAlive: (p: number) => alive.has(p) });
+      const config = { dir: qDir, slots: 1, maxWaitMinutes: 45 };
+      const holder = new HostAdmissionQueue({ ...config, priority: 1 }, "holder", ports(2001));
+      const top = new HostAdmissionQueue({ ...config, priority: 1 }, "top", ports(2002));
+      const behind = new HostAdmissionQueue({ ...config, priority: 5 }, "behind", ports(2003));
+      const held = await holder.tryAcquire();
+      assert.equal(held.kind, "acquired");
+      await top.tryAcquire();
+      await held.lease.release();
+
+      const host = new FakeHost();
+      let procReads = 0;
+      let behindKind = "";
+      const deps: PreflightDeps = {
+        ...host.deps(new FakeClock()),
+        hostQueue: top,
+        readProcs: async () => {
+          procReads += 1;
+          if (procReads === 1) return [{ pid: 77, cwd: REPO, cmdline: "qemu-system-x86_64" }];
+          const attempt = await behind.tryAcquire();
+          behindKind = attempt.kind;
+          if (attempt.kind === "acquired") await attempt.lease.release();
+          return [];
+        },
+      };
+
+      const result = await waitUntilReady(deps);
+
+      assert.equal(behindKind, "acquired");
+      assert.equal(result.kind, "ready");
+      await result.slotLease?.release();
+    } finally {
+      await rm(qDir, { recursive: true, force: true });
+    }
+  });
+
+  it("admits one waiter, not every slot, past a high load that no session holds a slot for", async () => {
+    const qDir = await mkdtemp(join(tmpdir(), "preflight-queue-"));
+    try {
+      const alive = new Set([3001, 3002]);
+      const ports = (pid: number) => ({ pid, now: () => 1_000_000, isAlive: (p: number) => alive.has(p) });
+      const config = { dir: qDir, slots: 4, priority: 1, maxWaitMinutes: 45 };
+      const rival = new HostAdmissionQueue(config, "rival", ports(3001));
+      const waiter = new HostAdmissionQueue(config, "waiter", ports(3002));
+      const host = new FakeHost();
+      host.readings = { ...CALM, load1: 14, cores: 8 };
+      let rivalKind = "";
+      const clock = new FakeClock((now) => {
+        if (now >= 60_000) host.stop = true;
+      });
+      const deps: PreflightDeps = {
+        ...host.deps(clock),
+        hostQueue: waiter,
+        // The rival read 0 busy slots too, and claims one between the waiter's count and its claim.
+        readProcs: async () => {
+          if (rivalKind === "") rivalKind = (await rival.tryAcquire()).kind;
+          return [];
+        },
+      };
+
+      const result = await waitUntilReady(deps);
+
+      assert.equal(rivalKind, "acquired");
+      assert.equal(result.kind, "stop");
+    } finally {
+      await rm(qDir, { recursive: true, force: true });
+    }
+  });
+
+  it("waives an explicit max_load too when no session holds a slot", async () => {
+    const qDir = await mkdtemp(join(tmpdir(), "preflight-queue-"));
+    try {
+      const queue = new HostAdmissionQueue(
+        { dir: qDir, slots: 2, priority: 1, maxWaitMinutes: 45 },
+        "solo",
+        { pid: 4001, now: () => 1_000_000, isAlive: (p) => p === 4001 },
+      );
+      const host = new FakeHost();
+      host.readings = { ...CALM, load1: 30, cores: 8 };
+
+      const result = await waitUntilReady({ ...host.deps(new FakeClock()), hostQueue: queue, maxLoad: 24 });
+
+      assert.equal(result.kind, "ready");
+      await result.slotLease?.release();
+    } finally {
+      await rm(qDir, { recursive: true, force: true });
+    }
+  });
 });

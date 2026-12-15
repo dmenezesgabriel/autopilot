@@ -22,6 +22,8 @@ export type QueueTicket = {
   priority: number;
   queuedAtMs: number;
   token: string;
+  /** Ticket owner's own starvation ceiling (minutes), so every process computes the same total order. */
+  maxWaitMinutes?: number;
 };
 
 type SlotRecord = {
@@ -89,12 +91,13 @@ export const defaultHostQueuePorts: HostQueuePorts = {
  * (in FIFO order), guaranteeing scale-independent anti-starvation regardless of priority spacing.
  */
 export function isTicketOverdue(
-  ticket: Pick<QueueTicket, "queuedAtMs">,
+  ticket: Pick<QueueTicket, "queuedAtMs" | "maxWaitMinutes">,
   nowMs: number,
-  maxWaitMinutes: number,
+  fallbackMaxWaitMinutes: number,
 ): boolean {
-  if (maxWaitMinutes <= 0) return false;
-  return Math.max(0, nowMs - ticket.queuedAtMs) >= maxWaitMinutes * 60_000;
+  const limit = ticket.maxWaitMinutes ?? fallbackMaxWaitMinutes;
+  if (limit <= 0) return false;
+  return Math.max(0, nowMs - ticket.queuedAtMs) >= limit * 60_000;
 }
 
 function compareTickets(a: QueueTicket, b: QueueTicket, nowMs: number, maxWaitMinutes: number): number {
@@ -145,9 +148,16 @@ export class HostAdmissionQueue {
   /**
    * Registers this loop's waiting ticket (preserving its original enqueue timestamp across retries) and
    * acquires a free slot atomically if fewer higher-ranked waiters stand ahead of it than free slots exist.
+   *
+   * `maxSlotsOverride` caps the slots this attempt may fill below `slots`: preflight passes `1` when it let a
+   * waiter past a high load only because no session held a slot, so concurrent waiters admit one, not `slots`.
    */
-  async tryAcquire(): Promise<QueueTryResult> {
+  async tryAcquire(maxSlotsOverride?: number): Promise<QueueTryResult> {
     await mkdir(this.config.dir, { recursive: true, mode: 0o700 });
+    const effectiveSlots =
+      maxSlotsOverride === undefined
+        ? this.config.slots
+        : Math.max(0, Math.min(this.config.slots, maxSlotsOverride));
     const nowMs = this.ports.now();
     if (this.queuedAtMs === null) {
       this.queuedAtMs = nowMs;
@@ -159,6 +169,7 @@ export class HostAdmissionQueue {
       priority: this.config.priority,
       queuedAtMs: this.queuedAtMs,
       token: this.ticketToken ?? makeToken(this.ports.pid),
+      maxWaitMinutes: this.config.maxWaitMinutes,
     };
     await this.writeTicketAtomically(mine);
 
@@ -167,20 +178,23 @@ export class HostAdmissionQueue {
     const ordered = [...tickets].sort((a, b) => compareTickets(a, b, nowMs, this.config.maxWaitMinutes));
     const ahead = ordered.findIndex((t) => t.pid === mine.pid);
     const rank = ahead === -1 ? ordered.length : ahead + 1;
-    const freeSlots = Math.max(0, this.config.slots - activeSlots.size);
+    const freeSlots = Math.max(0, effectiveSlots - activeSlots.size);
 
+    let busy = activeSlots.size;
     if (ahead !== -1 && ahead < freeSlots) {
-      const lease = await this.claimFreeSlot(activeSlots, nowMs);
+      const lease = await this.claimFreeSlot(activeSlots, nowMs, effectiveSlots);
       if (lease !== null) {
         await this.leave();
         return { kind: "acquired", lease, activeSlots: activeSlots.size + 1 };
       }
+      // Another loop linked the free slot between our scan and our claim: report what is held now.
+      busy = (await this.scanLiveSlots()).size;
     }
 
     return {
       kind: "waiting",
-      activeSlots: activeSlots.size,
-      slots: this.config.slots,
+      activeSlots: busy,
+      slots: effectiveSlots,
       rank,
       waitingCount: ordered.length,
       priority: mine.priority,
@@ -189,7 +203,16 @@ export class HostAdmissionQueue {
     };
   }
 
-  /** Removes this loop's waiting ticket and resets its enqueue timestamp (called on admission, stop, or pause). */
+  /**
+   * Removes this loop's ticket while keeping its enqueue time. Preflight calls it while a blocker (busy host,
+   * leftover, unreadable backlog) holds this loop, so its ticket does not hold a free slot back from waiters
+   * ranked behind it; its starvation clock keeps running for when it queues again.
+   */
+  async withdraw(): Promise<void> {
+    await rm(this.ticketPath(this.ports.pid), { force: true }).catch(() => undefined);
+  }
+
+  /** Removes this loop's waiting ticket and resets its enqueue timestamp (called on admission, stop, or pause, or when the backlog is empty). */
   async leave(): Promise<void> {
     this.queuedAtMs = null;
     this.ticketToken = null;
@@ -286,13 +309,13 @@ export class HostAdmissionQueue {
     }
   }
 
-  private async claimFreeSlot(activeSlots: Set<number>, nowMs: number): Promise<QueueSlotLease | null> {
+  private async claimFreeSlot(activeSlots: Set<number>, nowMs: number, slotLimit: number): Promise<QueueSlotLease | null> {
     const token = makeToken(this.ports.pid);
     const record: SlotRecord = { pid: this.ports.pid, repo: this.repo, acquiredAtMs: nowMs, token };
     const tmp = join(this.config.dir, `.tmp-slot-${token}`);
     try {
       await writeFile(tmp, `${JSON.stringify(record)}\n`, { mode: 0o600 });
-      for (let slot = 1; slot <= this.config.slots; slot += 1) {
+      for (let slot = 1; slot <= slotLimit; slot += 1) {
         if (activeSlots.has(slot)) continue;
         const path = this.slotPath(slot);
         try {
@@ -354,6 +377,7 @@ export class HostAdmissionQueue {
         priority: parsed.priority,
         queuedAtMs: parsed.queuedAtMs,
         token: typeof parsed.token === "string" ? parsed.token : `${parsed.pid}-${parsed.queuedAtMs}`,
+        ...(typeof parsed.maxWaitMinutes === "number" ? { maxWaitMinutes: parsed.maxWaitMinutes } : {}),
       };
     } catch {
       return null;

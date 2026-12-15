@@ -44,8 +44,8 @@ function hostBusyBlocker(
   maxLoad: number | null = null,
   skipLoadCheck = false,
 ): Blocker | null {
-  const loadLimit = maxLoad === null ? readings.cores : maxLoad;
-  if (!skipLoadCheck && loadLimit > 0 && readings.load1 > loadLimit) {
+  if (!skipLoadCheck && loadExceeded(readings, maxLoad)) {
+    const loadLimit = maxLoad === null ? readings.cores : maxLoad;
     const bound = maxLoad === null ? `${readings.cores} cores` : `limit ${loadLimit}`;
     return {
       kind: "host_load",
@@ -77,6 +77,11 @@ function hostBusyBlocker(
     }
   }
   return null;
+}
+
+function loadExceeded(readings: HostReadings, maxLoad: number | null): boolean {
+  const loadLimit = maxLoad === null ? readings.cores : maxLoad;
+  return loadLimit > 0 && readings.load1 > loadLimit;
 }
 
 export function hostBusyReason(
@@ -260,6 +265,8 @@ export async function waitUntilReady(deps: PreflightDeps): Promise<PreflightResu
       }
       const reading = await readRow(deps);
       if (reading.kind === "unreadable") {
+        // A ticket left on disk while this loop cannot start would rank ahead of loops that can.
+        await queue?.withdraw();
         await wait(reading.blocker);
         continue;
       }
@@ -267,14 +274,18 @@ export async function waitUntilReady(deps: PreflightDeps): Promise<PreflightResu
         await queue?.leave();
         return { kind: "backlog_exhausted" };
       }
-      const activeSlots = queue === null ? null : await queue.countActiveSlots();
-      const blocker = await blockingReason(deps, activeSlots === 0);
+      const readings = deps.checkHost ? await deps.readHost() : null;
+      const loadWaived = queue !== null && (await queue.countActiveSlots()) === 0;
+      const blocker = await blockingReason(deps, readings, loadWaived);
       if (blocker !== null) {
+        await queue?.withdraw();
         await wait(blocker);
         continue;
       }
       if (queue === null) return { kind: "ready", row: reading.row };
-      const attempt = await queue.tryAcquire();
+      // Waived load admits the first waiter only: every waiter read 0 busy slots, and all would start at once.
+      const waivedLoadHigh = loadWaived && readings !== null && loadExceeded(readings, deps.maxLoad ?? null);
+      const attempt = await queue.tryAcquire(waivedLoadHigh ? 1 : undefined);
       if (attempt.kind === "acquired") return { kind: "ready", row: reading.row, slotLease: attempt.lease };
       await wait(
         { kind: "host_queue", reason: describeQueueWait(attempt) },
@@ -295,16 +306,16 @@ function describeProcess(entry: ProcEntry, policy: LeftoverPolicy): string {
   return hint === null ? text : `${text} (${hint})`;
 }
 
-async function blockingReason(deps: PreflightDeps, skipLoadCheck = false): Promise<Blocker | null> {
-  const busy = deps.checkHost
-    ? hostBusyBlocker(
-        await deps.readHost(),
-        deps.memoryStallPct,
-        deps.minFreeGb ?? 0,
-        deps.maxLoad ?? null,
-        skipLoadCheck,
-      )
-    : null;
+/** `readings` is null when the repository turned the host check off. */
+async function blockingReason(
+  deps: PreflightDeps,
+  readings: HostReadings | null,
+  skipLoadCheck: boolean,
+): Promise<Blocker | null> {
+  const busy =
+    readings === null
+      ? null
+      : hostBusyBlocker(readings, deps.memoryStallPct, deps.minFreeGb ?? 0, deps.maxLoad ?? null, skipLoadCheck);
   if (busy) return busy;
   const left = leftoversIn(await deps.readProcs(), deps.repoRoot, deps.leftover);
   if (left.length === 0) return null;
