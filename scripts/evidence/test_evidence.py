@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import unittest
 
+from agent_usage import fold_session, limits_answered_by_switch, repo_summary, switches
 from evidence_common import percentile
 from journal_stats import answer_choice, halt_reasons, pair_answers
 from orchestrator_threads import HumanMessage, broadcasts, defaulted_asks, kind_costs, message_kind, wake_mechanism
@@ -86,6 +87,70 @@ class TranscriptGatesTest(unittest.TestCase):
     def test_a_code_edit_after_the_gate_leaves_the_commit_unverified(self) -> None:
         calls = [ToolCall(command="pnpm test", exit_code=1), ToolCall(kind="edit", paths=("src/a.ts",)), ToolCall(command="git commit -m x")]
         self.assertEqual(classify_commit(calls, 2, self.gate), "no_gate_after_edit")
+
+
+def _prompt(id_: int) -> dict[str, object]:
+    return {"id": id_, "method": "session/prompt", "params": {}}
+
+
+def _result(id_: int, usage: dict[str, int]) -> dict[str, object]:
+    return {"id": id_, "result": {"stopReason": "end_turn", "usage": usage}}
+
+
+def _agent(name: str) -> dict[str, object]:
+    return {"id": 1, "result": {"agentInfo": {"name": name}, "sessionId": "s1"}}
+
+
+def _model(value: str) -> dict[str, object]:
+    return {"method": "session/set_config_option", "params": {"configId": "model", "value": value}}
+
+
+def _update(update: dict[str, object]) -> dict[str, object]:
+    return {"method": "session/update", "params": {"update": update}}
+
+
+class AgentUsageTest(unittest.TestCase):
+    def test_a_prompts_tokens_and_time_go_to_the_model_it_ran_on(self) -> None:
+        frames = [(0, _agent("OpenCode")), (0, _model("go")), (10, _prompt(5)), (40, _result(5, {"inputTokens": 3})), (50, _model("alt")), (60, _prompt(6)), (70, _result(6, {"inputTokens": 4}))]
+        usage = fold_session(iter(frames))
+        self.assertEqual((usage.harness, usage.tokens["go"]["inputTokens"], usage.tokens["alt"]["inputTokens"]), ("opencode", 3, 4))
+        self.assertEqual(dict(usage.turn_ms), {"go": 30, "alt": 10})
+
+    def test_devin_tokens_sum_its_calls_once_each_and_ignore_the_prompts_last_call_usage(self) -> None:
+        call = _update({"sessionUpdate": "usage_update", "used": 9, "_meta": {"cognition.ai/inputTokens": 100, "cognition.ai/outputTokens": 2}})
+        frames = [(0, _agent("affogato")), (1, _prompt(5)), (2, call), (2, call), (3, call), (4, _result(5, {"inputTokens": 100}))]
+        usage = fold_session(iter(frames))
+        self.assertEqual(usage.tokens["default"]["inputTokens"], 200)
+        self.assertEqual(usage.prompts_with_usage["default"], 1)
+
+    def test_names_skills_from_claude_raw_input_and_opencodes_later_update(self) -> None:
+        frames = [
+            (0, _update({"sessionUpdate": "tool_call", "toolCallId": "a", "rawInput": {"skill": "tdd"}})),
+            (1, _update({"sessionUpdate": "tool_call", "toolCallId": "b", "title": "skill", "rawInput": {}})),
+            (2, _update({"sessionUpdate": "tool_call_update", "toolCallId": "b", "rawInput": {"id": "prove"}})),
+            (3, _update({"sessionUpdate": "tool_call_update", "toolCallId": "c", "rawInput": {"id": "not-a-skill"}})),
+        ]
+        self.assertEqual(dict(fold_session(iter(frames)).skills), {"tdd": 1, "prove": 1})
+
+    def test_claude_cost_is_the_last_running_total(self) -> None:
+        frames = [(0, _update({"sessionUpdate": "usage_update", "cost": {"amount": 0.5}})), (1, _update({"sessionUpdate": "usage_update", "cost": {"amount": 1.25}}))]
+        self.assertEqual(fold_session(iter(frames)).cost_usd, 1.25)
+
+    def test_a_limit_followed_at_once_by_a_switch_did_not_sleep(self) -> None:
+        events = [
+            {"type": "rate_limited", "at": "2026-12-19T15:29:29.285Z"},
+            {"type": "model_switched", "at": "2026-12-19T15:29:29.286Z", "from": {"model": "go"}, "to": {"model": "alt"}, "why": "limit"},
+            {"type": "rate_limited", "at": "2026-12-19T16:00:00.000Z"},
+            {"type": "turn_started", "at": "2026-12-19T17:00:00.000Z"},
+        ]
+        self.assertEqual(limits_answered_by_switch(events), 1)
+        self.assertEqual(dict(switches(events)), {"go -> alt | limit": 1})
+
+    def test_summary_keys_figures_by_harness_and_model(self) -> None:
+        frames = [(0, _agent("OpenCode")), (0, _model("go")), (1, _prompt(5)), (2, _result(5, {"inputTokens": 2_000_000}))]
+        summary = repo_summary([fold_session(iter(frames))], [])
+        self.assertEqual(summary["tokens_M"], {"opencode|go": {"inputTokens": 2.0}})
+        self.assertEqual(summary["prompts_with_usage"], {"opencode|go": [1, 1]})
 
 
 if __name__ == "__main__":
