@@ -151,6 +151,11 @@ def row_ageing(events: list[Event]) -> list[dict[str, object]]:
     return [{"row": r, "iterations": n, "span_h": round((last[r] - first[r]) / 3600, 1)} for r, n in iterations.most_common(3)]
 
 
+def halt_reasons(events: list[Event]) -> dict[str, int]:
+    """How many times the loop halted, by the halt's message. Example: `{"halted: cancelled": 2}`."""
+    return dict(collections.Counter(str(e.get("message") or e.get("reason") or e.get("why")) for e in events if e["type"] == "loop_halted"))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("repos", nargs="+", type=Path)
@@ -167,6 +172,7 @@ def main() -> None:
             "reviews": review_stats(events, orders),
             "interventions": intervention_stats(events, orders),
             "slowest_rows": row_ageing(events),
+            "halts": halt_reasons(events),
         }))
 
 

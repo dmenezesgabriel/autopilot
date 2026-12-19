@@ -1,7 +1,7 @@
 """What orchestrator threads spend their turns and tokens on, measured from T3 Code's local state database.
 
 Usage: python3 -I scripts/evidence/orchestrator_threads.py --db <t3 statev2.sqlite> --thread <thread-id>=<repo-root>... [--since 2026-12-13] [--until 2026-12-15T12:00:00Z]
-Prints one JSON object per thread. The database is opened read-only (sqlite `mode=ro`), so a running T3 is safe.
+Prints one JSON object per thread, then one for all of them (`fleet`). The database is opened read-only (sqlite `mode=ro`), so a running T3 is safe.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import sqlite3
 import sys
 import urllib.parse
 from pathlib import Path
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from evidence_common import epoch, read_journal, workflow_paths  # noqa: E402
@@ -122,15 +123,35 @@ def thread_turns(db: sqlite3.Connection, thread: str, tokens: dict[str, int], si
     return {"human_messages": dict(kinds), "commands": dict(commands), "turns": dict(turns)}
 
 
-def dark_gaps(db: sqlite3.Connection, thread: str, repo: Path, since: str, until: str, min_hours: float = 2.5, min_events: int = 20) -> list[float]:
-    """Hours between orchestrator runs longer than `min_hours` while the loop wrote at least `min_events` events."""
+def dark_gaps(db: sqlite3.Connection, thread: str, repo: Path, since: str, until: str, min_hours: float = 2.5, min_events: int = 20) -> list[dict[str, float]]:
+    """Stretches longer than `min_hours` between orchestrator runs while the loop wrote at least `min_events` events: hours, questions asked and questions answered by default inside."""
     runs = sorted((epoch(a), epoch(b or a)) for a, b in db.execute("select requested_at, completed_at from orchestration_v2_projection_runs where thread_id=? and requested_at between ? and ?", (thread, since, until)))
-    stamps = [epoch(str(e["at"])) for e in read_journal(workflow_paths(repo)[1])]
+    events = read_journal(workflow_paths(repo)[1])
     gaps = []
     for (_, end), (start, _) in zip(runs, runs[1:]):
-        if start - end > min_hours * 3600 and sum(end < s < start for s in stamps) >= min_events:
-            gaps.append(round((start - end) / 3600, 1))
+        inside = [e for e in events if end < epoch(str(e["at"])) < start]
+        if start - end > min_hours * 3600 and len(inside) >= min_events:
+            asks = sum(e["type"] in ("needs_answer", "needs_reply") for e in inside)
+            defaulted = sum(e["type"] in ("answer_defaulted", "reply_defaulted") for e in inside)
+            gaps.append({"hours": round((start - end) / 3600, 1), "asks": asks, "defaulted": defaulted})
     return gaps
+
+
+def defaulted_asks(events: list[dict[str, object]], runs: list[tuple[float, float]]) -> list[dict[str, object]]:
+    """Each question answered by default, with whether any orchestrator run overlapped its wait.
+
+    Example: a question asked at t=0 and defaulted at t=3600 with a run over (100, 200) was waited on while an orchestrator ran.
+    """
+    asked: dict[str, float] = {}
+    found = []
+    for event in events:
+        at = epoch(str(event["at"]))
+        if event["type"] in ("needs_answer", "needs_reply"):
+            asked[str(event.get("id"))] = at
+        if event["type"] in ("answer_defaulted", "reply_defaulted"):
+            since = asked.get(str(event.get("id")), at)
+            found.append({"at": event["at"], "type": event["type"], "why": event.get("why"), "orchestrator_ran": any(s <= at and e >= since for s, e in runs)})
+    return found
 
 
 def liveness_questions(db: sqlite3.Connection, thread: str, repo: Path, since: str, until: str) -> list[dict[str, object]]:
@@ -147,8 +168,80 @@ def liveness_questions(db: sqlite3.Connection, thread: str, repo: Path, since: s
         if not before:
             continue
         last_loop_event = next((str(e["type"]) for e in reversed(events[: before[-1] + 1]) if e["type"] in ("loop_started", "loop_halted", "stop", "loop_signalled", "backlog_exhausted")), None)
-        found.append({"silent_min": round((asked - stamps[before[-1]]) / 60, 1), "loop_ended": last_loop_event not in (None, "loop_started")})
+        # A "?" separates asking whether the worker is alive from telling the orchestrator to keep watching.
+        found.append({"silent_min": round((asked - stamps[before[-1]]) / 60, 1), "loop_ended": last_loop_event not in (None, "loop_started"), "question": "?" in str(message.get("text", ""))})
     return found
+
+
+def thread_defaults(db: sqlite3.Connection, thread: str, repo: Path, since: str, until: str) -> list[dict[str, object]]:
+    """Questions answered by default in this loop since the thread's first run, each with whether an orchestrator run overlapped its wait."""
+    runs = [(epoch(a), epoch(b or a)) for a, b in db.execute("select requested_at, completed_at from orchestration_v2_projection_runs where thread_id=? and requested_at between ? and ?", (thread, since, until))]
+    if not runs:
+        return []
+    start = min(s for s, _ in runs)
+    events = [e for e in read_journal(workflow_paths(repo)[1]) if start <= epoch(str(e["at"])) and str(e["at"]) <= until]
+    return defaulted_asks(events, runs)
+
+
+class HumanMessage(NamedTuple):
+    at: float
+    thread: str
+    run: str
+    client: str
+    kind: str
+
+
+def human_messages(db: sqlite3.Connection, threads: list[str], since: str, until: str) -> list[HumanMessage]:
+    """Messages people typed into the given threads, oldest first, each with its kind and client (web or mobile)."""
+    marks = ",".join("?" * len(threads))
+    query = f"select thread_id, created_at, run_id, payload_json from orchestration_v2_projection_messages where role='user' and thread_id in ({marks}) and created_at between ? and ? order by created_at"
+    found = []
+    for thread, created, run, payload in db.execute(query, (*threads, since, until)):
+        message = json.loads(payload)
+        if message.get("creationSource") in HUMAN_SOURCES:
+            found.append(HumanMessage(epoch(created), thread, str(run), str(message["creationSource"]), message_kind(str(message.get("text", "")))))
+    return found
+
+
+def kind_costs(messages: list[HumanMessage], tokens: dict[str, int]) -> dict[str, dict[str, int]]:
+    """Per message kind: messages, messages per client, and input tokens of the runs answering them (each run once per kind).
+
+    Example: `kind_costs([HumanMessage(0, "t", "r1", "web", "status")], {"r1": 5})["status"] == {"messages": 1, "web": 1, "input_tokens": 5}`.
+    """
+    costs: dict[str, collections.Counter[str]] = collections.defaultdict(collections.Counter)
+    runs: dict[str, set[str]] = collections.defaultdict(set)
+    for message in messages:
+        costs[message.kind].update(("messages", message.client))
+        runs[message.kind].add(message.run)
+    for kind, kind_runs in runs.items():
+        costs[kind]["input_tokens"] = sum(tokens.get(run, 0) for run in kind_runs)
+    return {kind: dict(counts) for kind, counts in costs.items()}
+
+
+def broadcasts(messages: list[HumanMessage], kind: str = "status", window_s: float = 600) -> dict[str, int]:
+    """Groups of `kind` messages sent to two or more threads within `window_s` of the group's first, and the messages in them.
+
+    Example: two status messages to two threads a minute apart are one group of two messages.
+    """
+    picked = [m for m in messages if m.kind == kind]
+    groups = members = 0
+    start = 0
+    while start < len(picked):
+        end = start
+        while end + 1 < len(picked) and picked[end + 1].at - picked[start].at <= window_s:
+            end += 1
+        if len({m.thread for m in picked[start : end + 1]}) > 1:
+            groups, members = groups + 1, members + end - start + 1
+        start = end + 1
+    return {"groups": groups, "messages": members}
+
+
+def fleet_summary(db: sqlite3.Connection, threads: list[str], tokens: dict[str, int], since: str, until: str) -> dict[str, object]:
+    """Across all given threads: what each kind of message cost, the share of all their runs' tokens, and status broadcasts."""
+    marks = ",".join("?" * len(threads))
+    all_runs = {run for (run,) in db.execute(f"select distinct run_id from orchestration_v2_projection_messages where thread_id in ({marks}) and created_at between ? and ?", (*threads, since, until))}
+    messages = human_messages(db, threads, since, until)
+    return {"all_input_tokens": sum(tokens.get(run, 0) for run in all_runs), "kinds": kind_costs(messages, tokens), "status_broadcasts": broadcasts(messages)}
 
 
 def main() -> None:
@@ -162,7 +255,9 @@ def main() -> None:
     tokens = run_tokens(db)
     for pair in args.thread:
         thread, repo = pair.rsplit("=", 1)
-        print(json.dumps({"repo": Path(repo).name, **thread_turns(db, thread, tokens, args.since, args.until), "dark_gaps_h": dark_gaps(db, thread, Path(repo), args.since, args.until), "liveness_questions": liveness_questions(db, thread, Path(repo), args.since, args.until), "wake_causes": wake_causes(db, thread, Path(repo), args.since, args.until)}))
+        print(json.dumps({"repo": Path(repo).name, **thread_turns(db, thread, tokens, args.since, args.until), "dark_gaps": dark_gaps(db, thread, Path(repo), args.since, args.until), "defaulted_asks": thread_defaults(db, thread, Path(repo), args.since, args.until), "liveness_questions": liveness_questions(db, thread, Path(repo), args.since, args.until), "wake_causes": wake_causes(db, thread, Path(repo), args.since, args.until)}))
+    threads = [pair.rsplit("=", 1)[0] for pair in args.thread]
+    print(json.dumps({"fleet": fleet_summary(db, threads, tokens, args.since, args.until)}))
 
 
 if __name__ == "__main__":

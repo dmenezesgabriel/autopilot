@@ -27,7 +27,6 @@ A command-line tool that drives an ACP coding agent through a repository's backl
 | Node ≥ 22.12; tests and `npm run autopilot` run TypeScript with `--experimental-transform-types`, installed loops run the compiled `dist/`; one runtime dependency (`yaml`) | `package.json` |
 | Durable docs never cite ephemeral PRDs or gitignored reference checkouts | [ADR-0001](adr/0001-split-durable-decisions-from-ephemeral-evidence.md) |
 | Effect is adopted module by module, never as a rewrite | [ADR-0002](adr/0002-adopt-effect-and-its-module-shape-incrementally.md) |
-| Fleet views are read models over the run directory; the loop authors decision provenance | [ADR-0003](adr/0003-serve-every-fleet-view-from-the-run-directory.md) |
 | No private material (home paths, personal names, private repository names) in any tracked file | `src/no-private-material.test.ts` |
 
 ## 3. Context and scope
