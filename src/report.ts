@@ -1,6 +1,7 @@
 import type { LoopEvent } from "./event-registry.ts";
 import {
   iterationsOf,
+  limitSwitchesOf,
   limitWaitsOf,
   restartsOf,
   type IterationRecord,
@@ -24,7 +25,7 @@ export type ReportRow = IterationRecord & {
   compactions: number;
 };
 
-export type Report = { rows: ReportRow[]; restarts: Restart[]; limitWaits: LimitWait[]; time: TimeSplit | null };
+export type Report = { rows: ReportRow[]; restarts: Restart[]; limitWaits: LimitWait[]; limitSwitches: number; time: TimeSplit | null };
 
 /**
  * Joins the journal to git and to the transcripts by exact keys: an iteration's session id names its
@@ -33,7 +34,13 @@ export type Report = { rows: ReportRow[]; restarts: Restart[]; limitWaits: Limit
 export async function buildReport(input: ReportInput): Promise<Report> {
   const records = iterationsOf(input.events, input.headNow);
   const rows = await Promise.all(records.map((record) => joinRow(record, input)));
-  return { rows, restarts: restartsOf(input.events), limitWaits: limitWaitsOf(input.events), time: timeSplitOf(input.events) };
+  return {
+    rows,
+    restarts: restartsOf(input.events),
+    limitWaits: limitWaitsOf(input.events),
+    limitSwitches: limitSwitchesOf(input.events),
+    time: timeSplitOf(input.events),
+  };
 }
 
 async function joinRow(record: IterationRecord, input: ReportInput): Promise<ReportRow> {
@@ -103,17 +110,19 @@ function restartLines(restarts: Restart[]): string[] {
   return lines;
 }
 
-function limitLines(waits: LimitWait[]): string[] {
+function limitLines(waits: LimitWait[], switches: number): string[] {
   const planned = waits.reduce((total, wait) => total + wait.plannedMs, 0);
   const actual = waits.reduce((total, wait) => total + wait.actualMs, 0);
   const early = waits.filter((wait) => wait.early).length;
-  return [
+  const lines = [
     `limit waits: ${waits.length}, planned ${(planned / 60_000).toFixed(0)} min, slept ${(actual / 60_000).toFixed(0)} min, ended early by the probe ${early}`,
   ];
+  if (switches > 0) lines.push(`switched past a limit: ${switches}`);
+  return lines;
 }
 
 /** The report as text: one line per agent and outcome, the unplanned restarts, the limit waits, where the time went. */
 export function formatReport(report: Report): string {
-  const lines = [HEADER, ...groupsOf(report.rows).map(groupLine), "", ...restartLines(report.restarts), "", ...limitLines(report.limitWaits), "", ...timeLines(report.time)];
+  const lines = [HEADER, ...groupsOf(report.rows).map(groupLine), "", ...restartLines(report.restarts), "", ...limitLines(report.limitWaits, report.limitSwitches), "", ...timeLines(report.time)];
   return lines.join("\n");
 }

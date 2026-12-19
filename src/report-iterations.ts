@@ -91,17 +91,48 @@ export function restartsOf(events: LoopEvent[]): Restart[] {
   return restarts;
 }
 
+const LIMIT_WAIT_BOUNDARIES = new Set([
+  "limit_cleared",
+  "turn_started",
+  "iteration_started",
+  "loop_started",
+  ...Object.keys(ITERATION_OUTCOME),
+]);
+
+/**
+ * True when a `rate_limited` event at `at` was answered by switching models in place rather than waiting.
+ * Scans past telemetry (such as `turn_processes` or `workflow_applied`) and stops at any wait, turn, or
+ * iteration boundary so a later `limit_lifted` switch back after a sleep is never mistaken for a switch.
+ */
+export function isSwitchedLimit(events: LoopEvent[], at: number): boolean {
+  for (let k = at + 1; k < events.length; k++) {
+    const event = events[k] as LoopEvent;
+    if (event.type === "model_switched" && event["why"] !== "limit_lifted") return true;
+    if (LIMIT_WAIT_BOUNDARIES.has(event.type)) return false;
+  }
+  return false;
+}
+
 /** One wait for a usage limit and how it ended. */
 export type LimitWait = { atMs: number; plannedMs: number; actualMs: number; early: boolean };
 
 export function limitWaitsOf(events: LoopEvent[]): LimitWait[] {
   const waits: LimitWait[] = [];
   events.forEach((event, at) => {
-    if (event.type !== "rate_limited") return;
+    if (event.type !== "rate_limited" || isSwitchedLimit(events, at)) return;
     const planned = Date.parse(String(event["wakeAt"])) - atMs(event);
     const next = events.slice(at + 1).find((e) => e.type === "limit_cleared" || e.type === "iteration_started" || e.type === "loop_started");
     const cleared = next?.type === "limit_cleared" ? atMs(next) - atMs(event) : planned;
     waits.push({ atMs: atMs(event), plannedMs: planned, actualMs: Math.min(planned, cleared), early: cleared < planned });
   });
   return waits;
+}
+
+/** How many `rate_limited` events the loop answered by switching models in place instead of sleeping. */
+export function limitSwitchesOf(events: LoopEvent[]): number {
+  let switches = 0;
+  events.forEach((event, at) => {
+    if (event.type === "rate_limited" && isSwitchedLimit(events, at)) switches++;
+  });
+  return switches;
 }

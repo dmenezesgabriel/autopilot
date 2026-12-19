@@ -320,7 +320,7 @@ async function report({ context, repoRoot, argv }: CtlInvocation): Promise<strin
   const scopedEvents = sinceMs === undefined ? events : sliceEventsSince(events, sinceMs);
   if (scopedEvents.length === 0) {
     return json
-      ? JSON.stringify({ rows: [], restarts: [], limitWaits: [], time: null, alerts: analytics.alerts }, null, 2)
+      ? JSON.stringify({ rows: [], restarts: [], limitWaits: [], limitSwitches: 0, time: null, alerts: analytics.alerts }, null, 2)
       : `no iterations since ${sinceFlag}`;
   }
   const git = new GitCli(repoRoot);

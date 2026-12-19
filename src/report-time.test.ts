@@ -81,6 +81,25 @@ describe("timeSplitOf: where a finished iteration's time went, from the journal"
     assert.equal(split?.idleMs.background, 0);
   });
 
+  it("does not attribute a gap to a limit wait when rate_limited was answered by model_switched", () => {
+    const events = [
+      at(0, "iteration_started"),
+      at(1, "turn_started"),
+      at(5, "turn_ended"),
+      at(5, "awaiting_work"),
+      at(6, "rate_limited", { wakeAt: "x" }),
+      at(6, "model_switched", { why: "limit" }),
+      at(66, "turn_started"),
+      at(70, "turn_ended"),
+      at(70, "iteration_done"),
+    ];
+
+    const split = timeSplitOf(events);
+
+    assert.equal(split?.idleMs.limit, 0);
+    assert.equal(split?.idleMs.background, 61 * MIN);
+  });
+
   it("closes a turn that has no end at the next turn, so no time is counted twice", () => {
     const events = [at(0, "iteration_started"), at(1, "turn_started"), at(11, "turn_started"), at(16, "turn_ended"), at(16, "iteration_done")];
 
@@ -126,7 +145,7 @@ describe("timeSplitOf: where a finished iteration's time went, from the journal"
 });
 
 describe("autopilot report: the time section", () => {
-  const empty = { rows: [], restarts: [], limitWaits: [] };
+  const empty = { rows: [], restarts: [], limitWaits: [], limitSwitches: 0 };
 
   it("says what the time split is made of, and that a turn includes the agent's own blocking calls", () => {
     const events = [at(0, "iteration_started"), at(1, "turn_started"), at(31, "turn_ended"), at(31, "awaiting_work"), at(91, "turn_started"), at(100, "turn_ended"), at(100, "iteration_done")];

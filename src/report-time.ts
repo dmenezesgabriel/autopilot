@@ -1,4 +1,5 @@
 import type { LoopEvent } from "./event-registry.ts";
+import { isSwitchedLimit } from "./report-iterations.ts";
 
 /** What the agent was waiting for while no turn was open, in the order that wins when a gap shows several. */
 export type IdleKind = "limit" | "human" | "background" | "other";
@@ -72,7 +73,7 @@ function kindOfGap(gap: Span, marks: Marks): IdleKind {
 
 function marksOf(events: LoopEvent[]): Marks {
   const collector = new MarkCollector();
-  for (const event of events) collector.add(event);
+  events.forEach((event, at) => collector.add(event, event.type === "rate_limited" && isSwitchedLimit(events, at)));
   return collector.marks;
 }
 
@@ -81,11 +82,11 @@ class MarkCollector {
   readonly marks: Marks = { limits: [], awaiting: [], asks: [] };
   private readonly askedAt = new Map<string, number>();
 
-  add(event: LoopEvent): void {
+  add(event: LoopEvent, switchedLimit: boolean): void {
     const ms = atMs(event);
     const id = String(event["id"]);
     if (event.type === "rate_limited") {
-      this.marks.limits.push(ms);
+      if (!switchedLimit) this.marks.limits.push(ms);
       return;
     }
     if (event.type === "awaiting_work") {
