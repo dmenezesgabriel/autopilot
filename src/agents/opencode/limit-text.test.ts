@@ -10,6 +10,12 @@ describe("classifyOpencodeError", () => {
     assert.deepEqual(classifyOpencodeError({ message: FREE_LIMIT }), { kind: "poll" });
   });
 
+  it("reads the OpenCode Go monthly cap as monthly, so the fallback chain can rotate past it", () => {
+    // Verbatim from a real journal's turn_ended (2026-12-19), which halted the loop while unclassified.
+    const message = "Internal error: OpenCode Go monthly usage limit reached. Switch to a free model, or turn on Extra Usage on the Go page in OpenCode Console to keep going.";
+    assert.deepEqual(classifyOpencodeError({ message }), { kind: "monthly" });
+  });
+
   it("leaves other provider failures to the loop's own error path", () => {
     for (const message of ["Insufficient Balance", "Upstream request failed: Endpoint is unavailable.", "Authentication required: provider authentication required"]) {
       assert.equal(classifyOpencodeError({ message }), null, message);
