@@ -100,6 +100,8 @@ session:
       timeout_seconds: 15        # default: 15
 
 # --- Orchestrator Wake & Event Handlers ---------------------------------------
+answers:
+  on_timeout: default            # default | wait: unanswered questions take Recommended/first after 60m, or wait; replies keep their default
 wake: [needs_answer, needs_reply, loop_halted]   # default: all decision/escalation events (`autopilot events`)
 on: { ... }                      # handlers, below (default: {}; run/check timeout default: 60s)
 ```
@@ -159,6 +161,8 @@ Boundary rules keep it predictable. A rotation or switch only happens when the s
 What the chain cannot know, it does not guess. Order it across real boundaries: two choices in one provider's shared rate-limit bucket gain nothing when it saturates (the Devin free models appeared to share one on the account measured here), while a free→priced or devin→claude chain adds capacity. A priced element draws on the plan's quota, and, where the account has on-demand credits or auto-reload on, on money after it; autopilot cannot read what a plan has left. With neither, the provider's quota error ("Your daily usage quota has been exhausted") is the stop, and the chain treats it as any limit. Switching models also changes the agent's prompt cache: on Devin, the first request on a model read the whole context uncached and the next read it cached, and returning to the earlier model hit its cache again (measured at 40k tokens of context). `autopilot status` and `autopilot validate` show the chain and what it picks for the next session; `examples/failover.yaml` and `examples/devin-chain.yaml` are the whole thing.
 
 `wake` defaults to the decisions (`needs_answer`, `needs_reply`, `workflow_check_failed`) and the events that need a person (`loop_halted`, `iteration_stalled`, `iteration_halted`, `iteration_crashed`, `possibly_hung`, `hung_cancelled`, `needs_answer_overdue`, `exit_plan_*_missing`, `background_watch_error`, `backlog_exhausted`) and the alerts that only a person's edit can cure (`agent_choice_invalid`, `model_switch_failed`, `workflow_invalid`, `workflow_error`). It leaves out reports such as `iteration_done` and the alerts the loop already handled itself (`answer_defaulted`, `permission_requested`, `rate_limited`). `autopilot events` lists every event with its kind; each alert declares in the registry whether it wakes.
+
+`answers.on_timeout` controls what happens when an unanswered `needs_answer` question reaches the 60-minute `defaultAfterMs` timeout (`default`, the built-in behavior, selects the `(Recommended)` option or else the first option and emits `answer_defaulted`; `wait` keeps waiting indefinitely until `autopilot answer` replies, still emitting `needs_answer_overdue` once at 10 minutes). `needs_reply` keeps its default timeout regardless of this setting, and the silence watcher stays paused while awaiting a question. `answers` merges per key across `extends:` and reloads at the start of every iteration.
 
 ## Harness, model, effort and command
 

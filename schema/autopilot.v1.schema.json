@@ -640,6 +640,25 @@
         }
       }
     },
+    "answers": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {
+        "on_timeout": "default"
+      },
+      "description": "Policy for unanswered `needs_answer` questions (replies always keep their default timeout).",
+      "properties": {
+        "on_timeout": {
+          "type": "string",
+          "enum": [
+            "default",
+            "wait"
+          ],
+          "default": "default",
+          "description": "\"default\" selects Recommended (else first) after 60 min; \"wait\" keeps waiting past 60 min while still emitting needs_answer_overdue once at 10 min."
+        }
+      }
+    },
     "wake": {
       "description": "Events that wake `autopilot watch` and `autopilot wait` when unhandled.",
       "default": [

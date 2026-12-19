@@ -49,6 +49,15 @@ describe("autopilot validate: what it says of a file and of the next session", (
     assert.match(said, /env: BASE_KEY/);
     assert.match(said, /preflight: host_check on \(memory stall 5%, min free 1 GiB\), 0 leftover, 0 wrappers, 0 reap_ignore; limit probe none/);
     assert.match(said, /finish: none \(max retries 2\); session guards: none/);
+    assert.match(said, /answers: on_timeout default/);
+  });
+
+  it("reports answers: on_timeout wait when configured", async () => {
+    await writeFile(join(repo, "autopilot.yaml"), "version: 1\nanswers:\n  on_timeout: wait\n");
+
+    const said = await validate(["--repo", repo]);
+
+    assert.match(said, /answers: on_timeout wait/);
   });
 
   it("supports --resolved (explicit merged YAML) and --json (structured resolved config)", async () => {

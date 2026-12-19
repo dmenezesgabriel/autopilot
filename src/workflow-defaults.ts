@@ -46,6 +46,9 @@ export const WORKFLOW_DEFAULTS = {
   session: {
     guardTimeoutSeconds: 15,
   },
+  answers: {
+    onTimeout: "default" as const,
+  },
   handlers: {
     runTimeoutSeconds: 60,
     retryAttempts: 1,

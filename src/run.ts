@@ -300,7 +300,8 @@ function workflowFiles(
 /** The loop's context for this start: the repository, its workflow and run directory, and the journal they write to. */
 async function loopContextOf(args: RunArguments, workflow: Workflow, runDir: RunDir): Promise<LoopContext> {
   const { files, engine } = workflowFiles(runDir, args.repoRoot, workflow);
-  return {
+  let context: LoopContext | undefined;
+  context = {
     repoRoot: args.repoRoot,
     workflowPath: args.workflowPath,
     workflowRequired: args.workflowRequired,
@@ -316,9 +317,11 @@ async function loopContextOf(args: RunArguments, workflow: Workflow, runDir: Run
       DEFAULT_TIMING,
       nextAskNumber(await runDir.readEvents()),
       async () => (await runDir.readPause()) !== null,
+      () => context?.workflow.answers.onTimeout ?? "default",
     ),
     emit: (event) => files.appendEvent(event),
   };
+  return context;
 }
 
 /**

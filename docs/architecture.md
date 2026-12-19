@@ -43,7 +43,7 @@ A command-line tool that drives an ACP coding agent through a repository's backl
 - The run directory is the state: an append-only journal (`<run_dir>/events.jsonl`) plus small files (`orders/`, `answers/`, `PAUSE`, `choice.json`); `status`, `report` and `simulate` rebuild from it.
 - A pure decision function (`decide.ts`) maps the turn's world to the next action; side effects live in `iteration.ts` and `session.ts`.
 - Per-harness facts live in `src/agents/<harness>/profile.ts`; `iteration.ts` and `decide.ts` name no harness.
-- Waits are bounded or reported: questions default after a timeout, background shells stall the iteration after a ceiling, long preflight holds emit `preflight_stuck`.
+- Waits are bounded or reported: questions default after a timeout unless `answers.on_timeout: wait` is set (still emitting `needs_answer_overdue`), background shells stall the iteration after a ceiling, long preflight holds emit `preflight_stuck`.
 
 ## 5. Building block view
 

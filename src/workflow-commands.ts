@@ -130,6 +130,7 @@ function describeWorkflow(workflow: Workflow): string[] {
     `  preflight: host_check ${workflow.hostCheck ? "on" : "off"} (memory stall ${workflow.memoryStallPct}%, min free ${workflow.minFreeGb} GiB${maxLoadText}), ${workflow.leftover.rules.length} leftover, ${workflow.leftover.wrappers.length} wrappers, ${workflow.reapIgnore.length} reap_ignore${queueText}; limit probe ${workflow.limitProbe}`,
     `  fallback: ${describeFallback(workflow)}`,
     `  finish: ${finishText}; session guards: ${guardsText}`,
+    `  answers: on_timeout ${workflow.answers.onTimeout}`,
     `  handlers: ${handlers}`,
     `  wake: ${workflow.wake.join(", ")}`,
   ];

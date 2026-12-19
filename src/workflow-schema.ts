@@ -302,6 +302,14 @@ export const WORKFLOW_OPTIONS: readonly OptionSpec[] = [
   },
   {
     section: "Orchestrator Wake & Event Handlers",
+    path: "answers.on_timeout",
+    type: '"default" | "wait"',
+    default: JSON.stringify(WORKFLOW_DEFAULTS.answers.onTimeout),
+    reload: "per-iteration",
+    summary: 'Whether unanswered questions take their default after 60 min ("default") or stay waiting ("wait"); replies keep their default.',
+  },
+  {
+    section: "Orchestrator Wake & Event Handlers",
     path: "wake",
     type: "EventName | EventName[]",
     default: `${defaultWakeEvents().length} default escalation events`,
@@ -843,6 +851,20 @@ export function buildWorkflowJsonSchema(): JsonObject {
           },
         },
       },
+      answers: {
+        type: "object",
+        additionalProperties: false,
+        default: { on_timeout: WORKFLOW_DEFAULTS.answers.onTimeout },
+        description: "Policy for unanswered `needs_answer` questions (replies always keep their default timeout).",
+        properties: {
+          on_timeout: {
+            type: "string",
+            enum: ["default", "wait"],
+            default: WORKFLOW_DEFAULTS.answers.onTimeout,
+            description: '"default" selects Recommended (else first) after 60 min; "wait" keeps waiting past 60 min while still emitting needs_answer_overdue once at 10 min.',
+          },
+        },
+      },
       wake: {
         description: "Events that wake `autopilot watch` and `autopilot wait` when unhandled.",
         default: defaultWakeEvents(),
@@ -1203,6 +1225,7 @@ export function resolvedWorkflowObject(workflow: Workflow): JsonObject {
     limits,
     finish,
     session,
+    answers: { on_timeout: workflow.answers.onTimeout },
     wake: workflow.wake,
     on,
   };

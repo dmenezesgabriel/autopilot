@@ -110,6 +110,9 @@ session:
   #    timeout_seconds: ${D.session.guardTimeoutSeconds}
 
 # --- Orchestrator Wake & Event Handlers ---------------------------------------
+answers:
+  on_timeout: ${D.answers.onTimeout}              # default | wait: unanswered questions take Recommended/first after 60m, or wait; replies keep their default
+
 # wake:                            # events that wake \`autopilot watch\`/\`wait\` (omit for the default escalation set)
 #   - needs_answer
 #   - needs_reply

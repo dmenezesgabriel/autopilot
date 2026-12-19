@@ -15,6 +15,7 @@ import type { LimitProbeKind } from "./limit-probe.ts";
 import { parseFinishConfig, type FinishConfig } from "./finish-checks.ts";
 import { defaultHostQueueDir, type HostQueueConfig } from "./host-queue.ts";
 import { parseSessionGuards, type SessionGuard } from "./session-guards.ts";
+import type { AnswerTimeoutPolicy } from "./mailbox.ts";
 import { WORKFLOW_DEFAULTS } from "./workflow-defaults.ts";
 
 /** A process a finished session leaves behind: its command line matches `match` and, when given, `alsoMatch` too. */
@@ -72,6 +73,8 @@ export type Workflow = {
   finish: FinishConfig;
   /** Crash-safe host/device baseline capture, restore, and verify guards around every session. */
   sessionGuards: SessionGuard[];
+  /** Policy when a `needs_answer` question stays unanswered past `defaultAfterMs`. */
+  answers: { onTimeout: AnswerTimeoutPolicy };
 };
 
 /**
@@ -111,6 +114,7 @@ export const WORKFLOW_TOP_KEYS = [
   "on",
   "finish",
   "session",
+  "answers",
 ] as const;
 
 /** Parses a YAML `env:` mapping of string keys to string values; empty when omitted. */
@@ -143,6 +147,7 @@ function parseWorkflowObject(raw: Obj, name: string, extendedFrom?: string[]): W
   const plan = section(raw, "plan", ["follow_up", "stages"], name);
   const preflight = section(raw, "preflight", ["leftover", "wrappers", "reap_ignore", "host_check", "max_load", "memory_stall_pct", "min_free_gb", "queue"], name);
   const limits = section(raw, "limits", ["probe", "fallback"], name);
+  const answers = section(raw, "answers", ["on_timeout"], name);
   const harnesses = harnessTable(raw, name);
   return {
     schemaVersion,
@@ -170,6 +175,9 @@ function parseWorkflowObject(raw: Obj, name: string, extendedFrom?: string[]): W
     handlers: parseHandlersAt(raw, name),
     finish: parseFinishConfig(raw["finish"], `${name}.finish`, parseEnvMap),
     sessionGuards: parseSessionGuards(raw["session"], `${name}.session`, parseEnvMap),
+    answers: {
+      onTimeout: oneOf(answers, "on_timeout", `${name}.answers`, ["default", "wait"], WORKFLOW_DEFAULTS.answers.onTimeout),
+    },
   };
 }
 
@@ -532,6 +540,9 @@ function mergeWorkflowObjects(base: Obj, child: Obj): Obj {
   }
   if (base["session"] !== undefined || child["session"] !== undefined) {
     merged["session"] = mergeSession(base["session"], child["session"]);
+  }
+  if (base["answers"] !== undefined || child["answers"] !== undefined) {
+    merged["answers"] = { ...asPlainObj(base["answers"]), ...asPlainObj(child["answers"]) };
   }
   return merged;
 }

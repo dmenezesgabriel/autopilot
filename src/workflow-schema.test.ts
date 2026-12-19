@@ -36,6 +36,7 @@ describe("workflow schema and defaults single source of truth", () => {
     assert.equal(wf.finish.maxRetries, WORKFLOW_DEFAULTS.finish.maxRetries);
     assert.deepEqual(wf.finish.checks, []);
     assert.deepEqual(wf.sessionGuards, []);
+    assert.deepEqual(wf.answers, { onTimeout: WORKFLOW_DEFAULTS.answers.onTimeout });
   });
 
   it("matches every top-level key accepted by parseWorkflow in the JSON Schema", () => {
@@ -136,6 +137,8 @@ session:
       restore: "echo restore"
       verify: "echo verify"
       timeout_seconds: 12
+answers:
+  on_timeout: wait
 wake: [needs_answer, loop_halted]
 on:
   needs_reply:
@@ -181,6 +184,7 @@ on:
     assert.equal(reparsed.finish.checks[0]?.name, original.finish.checks[0]?.name);
     assert.equal(reparsed.finish.checks[0]?.whenChanged[0]?.source, original.finish.checks[0]?.whenChanged[0]?.source);
     assert.deepEqual(reparsed.sessionGuards, original.sessionGuards);
+    assert.deepEqual(reparsed.answers, original.answers);
     assert.deepEqual(reparsed.wake, original.wake);
     assert.equal(reparsed.handlers.length, original.handlers.length);
   });

@@ -445,4 +445,24 @@ describe("finish checks and session guards with extends", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it("parses answers.on_timeout, rejects invalid keys/values, and merges per-key across extends", async () => {
+    assert.deepEqual(parse("").answers, { onTimeout: "default" });
+    assert.deepEqual(parse("answers: { on_timeout: default }").answers, { onTimeout: "default" });
+    assert.deepEqual(parse("answers: { on_timeout: wait }").answers, { onTimeout: "wait" });
+    assert.throws(() => parse("answers: { on_timeout: fail }"), /answers\.on_timeout/);
+    assert.throws(() => parse("answers: { bogus: wait }"), /answers/);
+
+    const dir = await mkdtemp(join(tmpdir(), "wf-answers-extends-"));
+    try {
+      await writeFile(join(dir, "base.yaml"), "version: 1\nanswers: { on_timeout: wait }\n");
+      await writeFile(join(dir, "child.yaml"), "version: 1\nextends: base.yaml\n");
+      assert.deepEqual((await loadWorkflow(join(dir, "child.yaml"), true)).answers, { onTimeout: "wait" });
+
+      await writeFile(join(dir, "override.yaml"), "version: 1\nextends: base.yaml\nanswers: { on_timeout: default }\n");
+      assert.deepEqual((await loadWorkflow(join(dir, "override.yaml"), true)).answers, { onTimeout: "default" });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -188,3 +188,83 @@ describe("ask ids stay unique for the life of a run directory", () => {
     assert.deepEqual(answers, ["valibot (Recommended)"]);
   });
 });
+
+describe("answer timeout policy", () => {
+  it("waits past defaultAfterMs when policy is wait, emitting needs_answer_overdue once and never answer_defaulted", async () => {
+    const files = new FakeMailboxFiles();
+    const clock = new FakeClock((now) => {
+      if (now >= TIMING.defaultAfterMs * 3) {
+        files.answers.set("q1", { answer: ["zod"], why: "human replied late" });
+      }
+    });
+
+    const answers = await new Mailbox(
+      files,
+      clock,
+      TIMING,
+      1,
+      async () => false,
+      () => "wait",
+    ).askQuestions(QUESTIONS);
+
+    assert.deepEqual(answers, ["zod"]);
+    assert.deepEqual(files.eventTypes(), [
+      "needs_answer",
+      "needs_answer_overdue",
+      "answer_received",
+    ]);
+  });
+
+  it("keeps the default timeout for replies even when question policy is wait", async () => {
+    const files = new FakeMailboxFiles();
+
+    const reply = await new Mailbox(
+      files,
+      new FakeClock(),
+      TIMING,
+      1,
+      async () => false,
+      () => "wait",
+    ).askReply("no_commit", "Shall I commit?");
+
+    assert.match(reply, /commit/i);
+    assert.deepEqual(files.eventTypes(), [
+      "needs_reply",
+      "needs_answer_overdue",
+      "reply_defaulted",
+    ]);
+  });
+
+  it("reads the policy on each ask so a workflow reload takes effect on the next question", async () => {
+    const files = new FakeMailboxFiles();
+    let policy: "default" | "wait" = "default";
+    const clock = new FakeClock((now) => {
+      if (now >= TIMING.defaultAfterMs * 3 && policy === "wait") {
+        files.answers.set("q2", { answer: ["zod"] });
+      }
+    });
+    const mailbox = new Mailbox(
+      files,
+      clock,
+      TIMING,
+      1,
+      async () => false,
+      () => policy,
+    );
+
+    const first = await mailbox.askQuestions(QUESTIONS);
+    policy = "wait";
+    const second = await mailbox.askQuestions(QUESTIONS);
+
+    assert.deepEqual(first, ["valibot (Recommended)"]);
+    assert.deepEqual(second, ["zod"]);
+    assert.deepEqual(files.eventTypes(), [
+      "needs_answer",
+      "needs_answer_overdue",
+      "answer_defaulted",
+      "needs_answer",
+      "needs_answer_overdue",
+      "answer_received",
+    ]);
+  });
+});

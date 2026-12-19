@@ -11,6 +11,8 @@ import type { ReplyReason } from "./decide.ts";
 export type Answer = string[] | string;
 /** What the orchestrator writes: the answer and, for the record, why it chose it. */
 export type AnswerFile = { answer: Answer; why?: string };
+/** What happens when a question stays unanswered past `defaultAfterMs`. */
+export type AnswerTimeoutPolicy = "default" | "wait";
 
 /** Where the loop and the orchestrator meet: an append-only event log and answer files. */
 export interface MailboxFiles {
@@ -57,13 +59,14 @@ export class Mailbox {
     private readonly timing: MailboxTiming = DEFAULT_TIMING,
     private nextId: number = 1,
     private readonly isPaused: () => Promise<boolean> = async () => false,
+    private readonly answerTimeoutPolicy: () => AnswerTimeoutPolicy = () => "default",
   ) {}
 
-  /** One answer per question: the orchestrator's, or the Recommended (else first) option when it stays silent. */
+  /** One answer per question: the orchestrator's, or the Recommended (else first) option when it stays silent and policy is default. */
   async askQuestions(questions: Question[]): Promise<string[]> {
     const id = `q${this.nextId++}`;
     await this.files.appendEvent({ type: "needs_answer", id, questions });
-    const given = await this.awaitAnswer(id);
+    const given = await this.awaitAnswer(id, this.answerTimeoutPolicy());
     if (Array.isArray(given?.answer)) {
       await this.recordAnswer("answer_received", id, given);
       return given.answer;
@@ -76,7 +79,7 @@ export class Mailbox {
   async askReply(why: ReplyReason, lastMessage: string): Promise<string> {
     const id = `r${this.nextId++}`;
     await this.files.appendEvent({ type: "needs_reply", id, why, lastMessage });
-    const given = await this.awaitAnswer(id);
+    const given = await this.awaitAnswer(id, "default");
     if (typeof given?.answer === "string") {
       await this.recordAnswer("reply_received", id, given);
       return given.answer;
@@ -99,7 +102,10 @@ export class Mailbox {
     });
   }
 
-  private async awaitAnswer(id: string): Promise<AnswerFile | null> {
+  private async awaitAnswer(
+    id: string,
+    onTimeout: AnswerTimeoutPolicy,
+  ): Promise<AnswerFile | null> {
     let lastTickAt = this.clock.now();
     let waited = 0;
     let overdueReported = false;
@@ -113,7 +119,7 @@ export class Mailbox {
       const paused = await this.isPaused();
       if (!paused) waited += Math.max(0, now - lastTickAt);
       lastTickAt = now;
-      if (waited >= this.timing.defaultAfterMs) return null;
+      if (onTimeout === "default" && waited >= this.timing.defaultAfterMs) return null;
       if (!overdueReported && waited >= this.timing.overdueAfterMs) {
         overdueReported = true;
         await this.files.appendEvent({

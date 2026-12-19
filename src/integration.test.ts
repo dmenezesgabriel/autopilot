@@ -254,3 +254,29 @@ describe("harness, model, effort and command from the workflow and the flags", (
     assert.equal(result.exitCode, 0);
   });
 });
+
+describe("answers.on_timeout in a live loop", () => {
+  it("accepts answers.on_timeout: wait, delivers the operator's answer, and rejects an invalid edit via workflow_invalid", async () => {
+    const breakAnswers = `sed -i 's/on_timeout: wait/on_timeout: bogus/' autopilot.yaml; ${shipRow("R-1", "R-2", "ship R-1")}`;
+    const result = await run({
+      workflow: "answers:\n  on_timeout: wait\n",
+      sessions: [
+        { question: { header: "Scope", question: "Ship now?", options: ["Wait", "Ship (Recommended)"] }, plan: "Ship R-1.", work: breakAnswers },
+        { plan: "Ship R-2.", work: shipRow("R-2", null, "ship R-2") },
+      ],
+      during: async (live) => {
+        const asked = await live.waitForEvent("needs_answer");
+        await live.cli("answer", String(asked["id"]), "--why", "explicit approval", "Wait");
+      },
+    });
+
+    const received = result.events.find((event) => event["type"] === "answer_received");
+    assert.deepEqual(received?.["answer"], ["Wait"]);
+    assert.equal(received?.["why"], "explicit approval");
+    assert.deepEqual(JSON.parse((await result.state("answers.log")).trim()), { question_0: "Wait" });
+    const invalid = result.events.find((event) => event["type"] === "workflow_invalid");
+    assert.match(String(invalid?.["error"]), /answers\.on_timeout/);
+    assert.deepEqual(result.commits, ["ship R-1", "ship R-2"]);
+    assert.equal(result.exitCode, 0);
+  });
+});
