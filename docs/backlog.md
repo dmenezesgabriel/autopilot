@@ -33,7 +33,7 @@ Exit demo: with five loops on one host, one `autopilot ps` answers what shipped 
 
 | Slice  | Capability                                                                                                                                                              | Evidence                                                                                                                                        | State |
 | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| SL-006 | The rest of a public repository's standard set: CONTRIBUTING, CODE_OF_CONDUCT, CHANGELOG, issue and pull-request templates, CI on every push, dependency updates, a security scan, a supply-chain scorecard, a release workflow with provenance | The maintainer's newest public repository ships every one of these; this repository ships LICENSE, NOTICE and SECURITY only. Each needs the repository's real URL, which does not exist yet | open  |
+| SL-006 | The rest of a public repository's standard set: CONTRIBUTING, CODE_OF_CONDUCT, CHANGELOG, issue and pull-request templates, CI on every push, dependency updates, a security scan, a supply-chain scorecard, a release workflow with provenance | The maintainer's newest public repository ships every one of these; this repository ships LICENSE, NOTICE and SECURITY only. Each needs the repository's real URL, which does not exist yet | **open ← next** |
 
 ## Needs evidence before any work
 
