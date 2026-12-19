@@ -86,6 +86,36 @@ describe("GitCli.trailerValues", () => {
   });
 });
 
+describe("GitCli.commitSubjects", () => {
+  let repo: ScratchRepo;
+  before(async () => {
+    repo = await ScratchRepo.create();
+  });
+  after(async () => rm(repo.dir, { recursive: true, force: true }));
+
+  it("returns non-merge short hashes and subjects newest first, and [] when unchanged", async () => {
+    const start = await repo.git("rev-parse", "HEAD");
+    assert.deepEqual(await new GitCli(repo.dir).commitSubjects(start, start), []);
+
+    const firstHash = (await repo.commit("feat: first \"quoted\" change")).slice(0, 7);
+    await repo.git("checkout", "-q", "-b", "side");
+    const sideHash = (await repo.commit("fix: side branch work")).slice(0, 7);
+    await repo.git("checkout", "-q", "-");
+    const mainHash = (await repo.commit("docs: main line note")).slice(0, 7);
+    await repo.git("merge", "-q", "--no-ff", "side", "-m", "merge side");
+    const end = await repo.git("rev-parse", "HEAD");
+
+    const found = await new GitCli(repo.dir).commitSubjects(start, end);
+    assert.equal(found.length, 3);
+    assert.deepEqual(found.map((c) => c.subject), [
+      "docs: main line note",
+      "fix: side branch work",
+      "feat: first \"quoted\" change",
+    ]);
+    assert.deepEqual(new Set(found.map((c) => c.hash.slice(0, 7))), new Set([firstHash, sideHash, mainHash]));
+  });
+});
+
 describe("paragraphsAfterSubject", () => {
   it("splits on lines of only spaces, tabs or carriage returns, and drops the subject", () => {
     assert.deepEqual(paragraphsAfterSubject("ship\nmore subject\n\nbody\n \t\r\nOrder-Done: 2\n\n\n"), ["body", "Order-Done: 2"]);

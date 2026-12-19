@@ -54,6 +54,47 @@ export type JournalSummary = {
   decisions: Decision[];
 };
 
+/** Commit range produced by one finished (`iteration_done`) iteration. */
+export type CommitRange = {
+  from: string;
+  to: string;
+  row: string;
+  endedAt: string;
+};
+
+/**
+ * Commit ranges for every `iteration_done` event whose timestamp is at or after `sinceMs`, paired with the
+ * matching `iteration_started.head`. Any other iteration closer resets the pending start so heads never leak.
+ */
+export function doneCommitRangesSince(
+  events: readonly JournalEvent[],
+  sinceMs: number,
+): CommitRange[] {
+  const ranges: CommitRange[] = [];
+  let open: { head: string; row: string } | null = null;
+
+  for (const event of events) {
+    if (event.type === "iteration_started") {
+      open = {
+        head: typeof event["head"] === "string" ? event["head"] : "",
+        row: String(event["row"] ?? ""),
+      };
+      continue;
+    }
+    if (!(event.type in ITERATION_OUTCOME)) continue;
+    const start = open;
+    open = null;
+    if (event.type !== "iteration_done" || start === null) continue;
+    const endedAtMs = Date.parse(event.at);
+    const to = typeof event["head"] === "string" ? event["head"] : "";
+    if (!Number.isFinite(endedAtMs) || endedAtMs < sinceMs) continue;
+    if (start.head === "" || to === "" || start.head === to) continue;
+    ranges.push({ from: start.head, to, row: start.row, endedAt: event.at });
+  }
+
+  return ranges;
+}
+
 /**
  * Rebuilds what the loop is doing, what it finished and what was decided from
  * the append-only event journal alone, so a restarted loop or orchestrator

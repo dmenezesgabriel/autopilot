@@ -1,15 +1,25 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { promisify } from "node:util";
 import {
   formatPs,
   inspectWorker,
+  localMidnightMs,
   parseRunProc,
   parseSystemdUnit,
   readLiveTranscript,
 } from "./ps.ts";
+
+const exec = promisify(execFile);
+
+async function gitCommit(repo: string, message: string): Promise<string> {
+  await exec("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", message], { cwd: repo });
+  return (await exec("git", ["rev-parse", "HEAD"], { cwd: repo })).stdout.trim();
+}
 
 const frame = (at: number, message: unknown): string =>
   JSON.stringify({ at, dir: "in", line: JSON.stringify(message) });
@@ -238,5 +248,113 @@ describe("inspectWorker and formatPs", () => {
   it("formats an empty worker list cleanly", () => {
     assert.match(formatPs([]), /no active autopilot workers/);
     assert.match(formatPs([], { all: true }), /no autopilot workers found/);
+  });
+
+  it("reports today's iteration commits since local midnight and next open backlog rows", async () => {
+    await exec("git", ["init", "-q"], { cwd: repo });
+    const c0 = await gitCommit(repo, "chore: root");
+    const c1 = await gitCommit(repo, "feat: yesterday work");
+    const c2 = await gitCommit(repo, "feat: shipped today one");
+    const c3 = await gitCommit(repo, "fix: shipped today two");
+    await gitCommit(repo, "docs: unrelated manual commit");
+
+    await writeFile(join(repo, "backlog.md"), [
+      "| ID | Title | State |",
+      "| --- | --- | --- |",
+      "| SL-1 | Done | shipped |",
+      "| SL-2 | Active row [details](docs/a.md) | **open ← next** |",
+      "| SL-3 | Second row | open |",
+      "| SL-4 | Third row | partial |",
+      "| SL-5 | Fourth row | open |",
+    ].join("\n"));
+    await writeFile(join(repo, "autopilot.yaml"), [
+      "version: 1",
+      "harness: devin",
+      "backlog:",
+      "  source: markdown",
+      "  file: backlog.md",
+      '  marker: "← next"',
+    ].join("\n"));
+
+    const now = new Date(2026, 11, 19, 15, 0, 0).getTime();
+    const midnight = localMidnightMs(now);
+    const beforeMidnight = new Date(midnight - 60_000).toISOString();
+    const afterMidnight = new Date(midnight + 60_000).toISOString();
+
+    await writeFile(join(runDir, "events.jsonl"), [
+      { at: beforeMidnight, type: "loop_started", pid: process.pid },
+      { at: beforeMidnight, type: "iteration_started", row: "SL-1", head: c0 },
+      { at: beforeMidnight, type: "iteration_done", head: c1 },
+      { at: afterMidnight, type: "iteration_started", row: "SL-2", head: c1 },
+      { at: afterMidnight, type: "iteration_done", head: c3 },
+    ].map((e) => JSON.stringify(e)).join("\n") + "\n");
+
+    const worker = await inspectWorker(
+      { pid: process.pid, repoRoot: repo, workflowFlag: null, runDirFlag: null, source: "proc" },
+      now,
+    );
+
+    assert.deepEqual(
+      worker.today.map((c) => c.subject),
+      ["fix: shipped today two", "feat: shipped today one"],
+    );
+    assert.deepEqual(worker.today.map((c) => c.row), ["SL-2", "SL-2"]);
+    assert.deepEqual(worker.today.map((c) => c.hash.slice(0, 7)), [c3.slice(0, 7), c2.slice(0, 7)]);
+    assert.deepEqual(worker.next, [
+      { id: "SL-2", title: "Active row details" },
+      { id: "SL-3", title: "Second row" },
+      { id: "SL-4", title: "Third row" },
+    ]);
+
+    const text = formatPs([worker]);
+    assert.match(text, /today:\s+[0-9a-f]+ fix: shipped today two/);
+    assert.match(text, /feat: shipped today one/);
+    assert.doesNotMatch(text, /yesterday work/);
+    assert.doesNotMatch(text, /unrelated manual commit/);
+    assert.match(text, /next:\s+SL-2  Active row details/);
+    assert.match(text, /SL-3  Second row/);
+    assert.match(text, /SL-4  Third row/);
+    assert.doesNotMatch(text, /SL-5/);
+  });
+
+  it("caps displayed today commits at 5 with a remainder line and shows none when empty", async () => {
+    const now = new Date(2026, 11, 19, 15, 0, 0).getTime();
+    await writeFile(join(runDir, "events.jsonl"), [
+      { at: new Date(now - 60_000).toISOString(), type: "loop_started", pid: process.pid },
+      { at: new Date(now - 50_000).toISOString(), type: "iteration_started", row: "SL-9", head: "deadbeef" },
+      { at: new Date(now - 40_000).toISOString(), type: "iteration_done", head: "cafebabe" },
+    ].map((e) => JSON.stringify(e)).join("\n") + "\n");
+    await writeFile(join(repo, "autopilot.yaml"), [
+      "version: 1",
+      "harness: devin",
+      "backlog:",
+      "  source: command",
+      "  command: echo SL-9",
+    ].join("\n"));
+
+    const empty = await inspectWorker(
+      { pid: process.pid, repoRoot: repo, workflowFlag: null, runDirFlag: null, source: "proc" },
+      now,
+    );
+    assert.deepEqual(empty.today, []);
+    assert.deepEqual(empty.next, []);
+    const emptyText = formatPs([empty]);
+    assert.match(emptyText, /today:\s+none/);
+    assert.match(emptyText, /next:\s+none/);
+
+    const many = {
+      ...empty,
+      today: Array.from({ length: 7 }, (_, i) => ({
+        hash: `abc000${i}`,
+        subject: `commit ${i}`,
+        row: "SL-9",
+        at: new Date(now).toISOString(),
+      })),
+    };
+    const manyText = formatPs([many]);
+    assert.match(manyText, /abc0000 commit 0/);
+    assert.match(manyText, /abc0004 commit 4/);
+    assert.doesNotMatch(manyText, /abc0005 commit 5/);
+    assert.match(manyText, /\(\+2 more\)/);
   });
 });

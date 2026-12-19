@@ -39,6 +39,9 @@ export async function gitDirOf(repoRoot: string): Promise<string | null> {
   }
 }
 
+/** Short hash and single-line subject of one commit. */
+export type CommitSummary = { hash: string; subject: string };
+
 /** Reads the two git facts an iteration is judged by: the commit at HEAD and whether the tree is clean. */
 export class GitCli implements GitProbe {
   constructor(private readonly repoRoot: string) {}
@@ -68,6 +71,23 @@ export class GitCli implements GitProbe {
       { cwd: this.repoRoot, env: gitEnv() },
     );
     return Number(stdout.trim());
+  }
+
+  /** Non-merge commit short hashes and subjects that `to` has and `from` does not, newest first. */
+  async commitSubjects(from: string, to: string): Promise<CommitSummary[]> {
+    if (from === to) return [];
+    const { stdout } = await run(
+      "git",
+      ["log", "-z", "--no-merges", "--format=%h%n%s", `${from}..${to}`],
+      { cwd: this.repoRoot, env: gitEnv(), maxBuffer: 16 * 1024 * 1024 },
+    );
+    return stdout
+      .split("\0")
+      .filter((entry) => entry !== "")
+      .map((entry) => {
+        const { commit, message } = commitOf(entry);
+        return { hash: commit, subject: message };
+      });
   }
 
   /** Files changed between `from` and `to`, relative to the repository root; empty when unchanged. */

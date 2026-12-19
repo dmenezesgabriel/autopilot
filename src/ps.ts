@@ -1,11 +1,14 @@
 import { open, readdir, readFile, readlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { nextBacklogRows, type BacklogRow } from "./backlog-source.ts";
 import { runContextFor } from "./ctl.ts";
 import { messageOf } from "./error-message.ts";
-import { summarizeJournal, type JournalEvent, type OpenIteration } from "./journal-summary.ts";
+import { GitCli } from "./git-probe.ts";
+import { doneCommitRangesSince, summarizeJournal, type JournalEvent, type OpenIteration } from "./journal-summary.ts";
 import { isProcessAlive } from "./run-dir.ts";
 import { latestTranscriptIn } from "./transcript-tail.ts";
+import type { Workflow } from "./workflow.ts";
 
 /** One autopilot loop process or systemd unit discovered on this host. */
 export type DiscoveredLoop = {
@@ -45,6 +48,14 @@ export type WorkerState =
   | "stopped"
   | "dead";
 
+/** One commit shipped by a finished iteration since local midnight. */
+export type TodayCommit = {
+  hash: string;
+  subject: string;
+  row: string;
+  at: string;
+};
+
 /** Live operational snapshot of one autopilot worker for `autopilot ps`. */
 export type WorkerSnapshot = {
   repoRoot: string;
@@ -73,10 +84,23 @@ export type WorkerSnapshot = {
   pausedReason: string | null;
   activity: string;
   problem: string | null;
+  today: TodayCommit[];
+  next: BacklogRow[];
 };
 
 const DEFAULT_TAIL_BYTES = 512 * 1024;
 const USAGE_FALLBACK_BYTES = 4 * 1024 * 1024;
+const MAX_PS_TODAY_COMMITS = 5;
+const MAX_PS_NEXT_ROWS = 3;
+const MAX_PS_TITLE_CHARS = 96;
+const PS_FIELD_INDENT = "            ";
+
+/** Epoch milliseconds for local midnight (00:00:00.000) on the date of `nowMs`. */
+export function localMidnightMs(nowMs: number): number {
+  const day = new Date(nowMs);
+  day.setHours(0, 0, 0, 0);
+  return day.getTime();
+}
 const TERMINAL_TOOL_STATUSES = new Set(["completed", "failed", "error", "cancelled", "canceled"]);
 const NODE_VALUE_FLAGS = new Set(["-r", "--require", "--import", "--loader", "--conditions", "-C", "--env-file"]);
 
@@ -359,6 +383,8 @@ export async function inspectWorker(
       pausedReason: null,
       activity: "unreadable workflow",
       problem: ctxResult.error,
+      today: [],
+      next: [],
     };
   }
 
@@ -366,6 +392,10 @@ export async function inspectWorker(
   const pid = loop.pid ?? (await runDir.lockHolder());
   const alive = pid !== null && isProcessAlive(pid);
   const [events, paused] = await Promise.all([runDir.readEvents(), runDir.readPause()]);
+  const [today, next] = await Promise.all([
+    readTodayCommits(loop.repoRoot, events, nowMs),
+    readNextBacklogRows(loop.repoRoot, workflow),
+  ]);
   const summary = summarizeJournal(events);
   const open = summary.open;
   const compactions = open === null ? 0 : countIterationCompactions(events);
@@ -425,7 +455,48 @@ export async function inspectWorker(
     pausedReason: paused === null ? null : (paused.reason ?? "by operator"),
     activity,
     problem,
+    today,
+    next,
   };
+}
+
+/** Collects commits shipped by `iteration_done` ranges ending since local midnight, newest first. */
+async function readTodayCommits(
+  repoRoot: string,
+  events: readonly JournalEvent[],
+  nowMs: number,
+): Promise<TodayCommit[]> {
+  const ranges = doneCommitRangesSince(events, localMidnightMs(nowMs)).reverse();
+  if (ranges.length === 0) return [];
+  const git = new GitCli(repoRoot);
+  const seen = new Set<string>();
+  const commits: TodayCommit[] = [];
+
+  for (const range of ranges) {
+    // One unreadable range (gc'd object, shallow clone, or missing git dir) must not break the fleet view.
+    const found = await git.commitSubjects(range.from, range.to).catch(() => null);
+    if (found === null) continue;
+    for (const entry of found) {
+      if (seen.has(entry.hash)) continue;
+      seen.add(entry.hash);
+      commits.push({ hash: entry.hash, subject: entry.subject, row: range.row, at: range.endedAt });
+    }
+  }
+
+  return commits;
+}
+
+/** Reads up to `MAX_PS_NEXT_ROWS` open rows from a markdown backlog; never executes `command` backlogs. */
+async function readNextBacklogRows(
+  repoRoot: string,
+  workflow: Workflow | null,
+): Promise<BacklogRow[]> {
+  if (workflow === null || workflow.backlog.source !== "markdown") return [];
+  const path = join(repoRoot, workflow.backlog.file);
+  // A missing or unreadable backlog leaves `next` empty instead of failing `ps` for other loops.
+  const text = await readFile(path, "utf8").catch(() => null);
+  if (text === null) return [];
+  return nextBacklogRows(text, workflow.backlog.marker, MAX_PS_NEXT_ROWS);
 }
 
 /** Lists live (and optionally stopped systemd) autopilot workers across this host. */
@@ -499,7 +570,30 @@ function formatWorkerBlock(worker: WorkerSnapshot): string {
     lines.push(`  paused:   after this iteration (${worker.pausedReason})`);
   }
   if (worker.problem !== null) lines.push(`  problem:  ${worker.problem}`);
+  lines.push(...formatTodayLines(worker.today));
+  lines.push(...formatNextLines(worker.next));
   return lines.join("\n");
+}
+
+function formatTodayLines(commits: readonly TodayCommit[]): string[] {
+  if (commits.length === 0) return ["  today:    none"];
+  const shown = commits.slice(0, MAX_PS_TODAY_COMMITS);
+  const lines = shown.map((commit, index) => {
+    const prefix = index === 0 ? "  today:    " : PS_FIELD_INDENT;
+    return `${prefix}${commit.hash} ${compact(commit.subject, MAX_PS_TITLE_CHARS)}`;
+  });
+  const remainder = commits.length - shown.length;
+  if (remainder > 0) lines.push(`${PS_FIELD_INDENT}… (+${remainder} more)`);
+  return lines;
+}
+
+function formatNextLines(rows: readonly BacklogRow[]): string[] {
+  if (rows.length === 0) return ["  next:     none"];
+  return rows.map((row, index) => {
+    const prefix = index === 0 ? "  next:     " : PS_FIELD_INDENT;
+    const title = row.title === "" ? "" : `  ${compact(row.title, MAX_PS_TITLE_CHARS)}`;
+    return `${prefix}${row.id}${title}`;
+  });
 }
 
 function formatAgentLine(worker: WorkerSnapshot): string | null {

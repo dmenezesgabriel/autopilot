@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { checkedRowId, MAX_ROW_ID_CHARS, nextBacklogRow, readNextRow, type BacklogPorts } from "./backlog-source.ts";
+import {
+  checkedRowId,
+  cleanBacklogText,
+  MAX_ROW_ID_CHARS,
+  nextBacklogRow,
+  nextBacklogRows,
+  readNextRow,
+  splitMarkdownRow,
+  type BacklogPorts,
+} from "./backlog-source.ts";
 import type { Backlog } from "./workflow.ts";
 
 const MARKER = "← next";
@@ -125,5 +134,102 @@ describe("readNextRow from a command", () => {
     await readNextRow(COMMAND, "/repo", ports);
 
     assert.equal(ports.commands.length, 1);
+  });
+});
+
+describe("splitMarkdownRow and cleanBacklogText", () => {
+  it("splits on unescaped pipes without shifting columns on escaped pipes", () => {
+    assert.deepEqual(
+      splitMarkdownRow("| `SL-1` | handles a \\| b cleanly | open |"),
+      ["`SL-1`", "handles a \\| b cleanly", "open"],
+    );
+  });
+
+  it("strips markdown links, backticks, emphasis markers, and collapses whitespace", () => {
+    assert.equal(
+      cleanBacklogText("  **`SL-7`** — see [spec](docs/spec.md)  and  \\| pipe  "),
+      "SL-7 — see spec and | pipe",
+    );
+  });
+});
+
+describe("nextBacklogRows", () => {
+  it("returns the marked row first, continues across matching tables, and skips unrelated tables", () => {
+    const md = [
+      "| Slice | Capability | Evidence | State |",
+      "| --- | --- | --- | --- |",
+      "| SL-004 | Older shipped | gap | shipped |",
+      "",
+      "| Milestone | Covers | State |",
+      "| --- | --- | --- |",
+      "| M-1 | Should be ignored | open |",
+      "",
+      "| Slice | Capability | Evidence | State |",
+      "| --- | --- | --- | --- |",
+      "| SL-007 | Show [today and next](docs/spec.md) | GAP-001 | **open ← next** |",
+      "",
+      "| Debt | Where | Closed by |",
+      "| --- | --- | --- |",
+      "| D-1 | Not a slice | open |",
+      "",
+      "| Slice | Capability | Evidence | State |",
+      "| --- | --- | --- | --- |",
+      "| SL-006 | Public repo files | url | open |",
+      "| SL-008 | Extra row | ev | partial |",
+    ].join("\n");
+
+    assert.deepEqual(nextBacklogRows(md, "**open ← next", 3), [
+      { id: "SL-007", title: "Show today and next" },
+      { id: "SL-006", title: "Public repo files" },
+      { id: "SL-008", title: "Extra row" },
+    ]);
+  });
+
+  it("reads State when it is not the last column and skips non-open or pipe-shifted rows", () => {
+    const md = [
+      "| Id | Capability | State | PRD | Closes |",
+      "| --- | --- | --- | --- | --- |",
+      "| OPS-027 | Active item | open ← next | p.md | `GAP-1` |",
+      "| OPS-028 | Already done | shipped | p.md | `GAP-2` |",
+      "| OPS-029 | Parked item | parked | p.md | — |",
+      "| OPS-030 | Escaped \\| title | queued | p.md | `GAP-3` |",
+      "| OPS-031 | Dropped item | dropped | p.md | — |",
+      "| OPS-032 | Full legend | full | — | — |",
+      "| OPS-033 | Blocked item | blocked | p.md | — |",
+    ].join("\n");
+
+    assert.deepEqual(nextBacklogRows(md, "← next", 5), [
+      { id: "OPS-027", title: "Active item" },
+      { id: "OPS-030", title: "Escaped | title" },
+      { id: "OPS-033", title: "Blocked item" },
+    ]);
+  });
+
+  it("accepts Status as the state header and keeps a marker row with trailing prose", () => {
+    const md = [
+      "| ID | Capability | Status |",
+      "| --- | --- | --- |",
+      "| SL-097 | First item | **open ← next** — SL-098 shipped 2026-12-14 |",
+      "| SL-099 | Second item | open — after SL-098 |",
+    ].join("\n");
+
+    assert.deepEqual(nextBacklogRows(md, "**open ← next", 3), [
+      { id: "SL-097", title: "First item" },
+      { id: "SL-099", title: "Second item" },
+    ]);
+  });
+
+  it("returns an empty list when no row carries the marker", () => {
+    assert.deepEqual(nextBacklogRows("| ID | Title | State |\n| --- | --- | --- |\n| SL-1 | Done | shipped |\n", "← next"), []);
+  });
+
+  it("falls back to the marker row when the header has no state column and enforces limit", () => {
+    const md = "| ID | Title |\n| --- | --- |\n| SL-1 | Only row ← next |\n| SL-2 | Unknown |\n";
+    assert.deepEqual(nextBacklogRows(md, "← next", 3), [{ id: "SL-1", title: "Only row ← next" }]);
+    const withState = "| ID | Title | State |\n| --- | --- | --- |\n| SL-1 | First | open ← next |\n| SL-2 | Second | open |\n| SL-3 | Third | open |\n";
+    assert.deepEqual(nextBacklogRows(withState, "← next", 2), [
+      { id: "SL-1", title: "First" },
+      { id: "SL-2", title: "Second" },
+    ]);
   });
 });

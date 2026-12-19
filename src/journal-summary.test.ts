@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   describeSummary,
+  doneCommitRangesSince,
   summarizeJournal,
   type JournalEvent,
 } from "./journal-summary.ts";
@@ -326,5 +327,41 @@ describe("the counts in the report", () => {
 
     assertContains(text, "decisions: 2\n");
     assertContains(text, "q2 answered");
+  });
+});
+
+describe("doneCommitRangesSince", () => {
+  const sinceMs = Date.parse("2026-12-19T03:00:00Z");
+
+  it("pairs iteration_started.head with iteration_done.head at or after sinceMs", () => {
+    const events: JournalEvent[] = [
+      { at: "2026-12-18T23:00:00Z", type: "iteration_started", row: "OLD", head: "h0" },
+      { at: "2026-12-19T02:59:59Z", type: "iteration_done", head: "h1" },
+      { at: "2026-12-19T02:50:00Z", type: "iteration_started", row: "CROSS", head: "h1" },
+      { at: "2026-12-19T03:00:00Z", type: "iteration_done", head: "h2" },
+      { at: "2026-12-19T04:00:00Z", type: "iteration_started", row: "EMPTY", head: "h2" },
+      { at: "2026-12-19T04:05:00Z", type: "iteration_done", head: "h2" },
+      { at: "2026-12-19T05:00:00Z", type: "iteration_started", row: "TODAY", head: "h2" },
+      { at: "2026-12-19T05:30:00Z", type: "iteration_done", head: "h3" },
+    ];
+
+    assert.deepEqual(doneCommitRangesSince(events, sinceMs), [
+      { from: "h1", to: "h2", row: "CROSS", endedAt: "2026-12-19T03:00:00Z" },
+      { from: "h2", to: "h3", row: "TODAY", endedAt: "2026-12-19T05:30:00Z" },
+    ]);
+  });
+
+  it("ignores non-done endings and resets startHead so it never leaks into a later iteration", () => {
+    const events: JournalEvent[] = [
+      { at: "2026-12-19T04:00:00Z", type: "iteration_started", row: "Y1", head: "h1" },
+      { at: "2026-12-19T04:10:00Z", type: "iteration_yielded", reason: "limit" },
+      { at: "2026-12-19T04:15:00Z", type: "iteration_done", head: "h2" },
+      { at: "2026-12-19T05:00:00Z", type: "iteration_started", row: "S1", head: "h2" },
+      { at: "2026-12-19T05:10:00Z", type: "iteration_stalled", reason: "no_commit" },
+      { at: "2026-12-19T06:00:00Z", type: "iteration_started", row: "MISSING", head: "" },
+      { at: "2026-12-19T06:10:00Z", type: "iteration_done", head: "h3" },
+    ];
+
+    assert.deepEqual(doneCommitRangesSince(events, sinceMs), []);
   });
 });

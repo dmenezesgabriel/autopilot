@@ -17,7 +17,7 @@ usage: autopilot <command> [--repo <dir>] ...
   doctor [--json]    run preflight diagnostics (workflow, git, harness, disk + /tmp, gitignore, backlog, lock)
   events [--json]    every event a workflow can name, with its fields
   simulate           replay the journal through the workflow, running nothing
-  ps [--all] [--json] list active workers across directories (model, effort, context, live activity)
+  ps [--all] [--json] list active workers across directories (today's commits, live activity, next rows)
   status             what runs, what waits, what finished
   pending            the questions and replies still waiting, as JSON
   watch [--types a,b|+a,-b]  print, as JSON lines, the events an orchestrator must act on
