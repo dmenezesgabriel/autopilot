@@ -110,3 +110,11 @@ npm run typecheck # tsc
 ```
 
 On a host with a job queue, run them through it. A new adapter version shows as an `agent_signal` event in the journal.
+
+## Project documents
+
+- [Contributing](CONTRIBUTING.md)
+- [Code of Conduct](CODE_OF_CONDUCT.md)
+- [Security policy](SECURITY.md)
+- [Changelog](CHANGELOG.md)
+- [License](LICENSE) and [Notice](NOTICE)
