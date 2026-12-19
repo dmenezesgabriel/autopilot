@@ -85,7 +85,7 @@ This slice covers GitHub repository packaging and supply-chain defaults rather t
 
 - [x] T1 — Add `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md`, and concise links in `README.md`. After this task: contributors have setup, gate, conduct, and changelog docs with zero broken links.
 - [x] T2 — Add `.github/ISSUE_TEMPLATE/{bug_report.yml,feature_request.yml,config.yml}` and `.github/PULL_REQUEST_TEMPLATE.md`. After this task: issue and PR forms guide triage, link `SECURITY.md`, and list repository gates.
-- [ ] T3 — Add `.github/workflows/ci.yml` and `.github/dependabot.yml` using verified SHA-pinned actions and least-privilege permissions. After this task: YAML parses cleanly and every push/PR runs typecheck, test, build, and evidence script tests.
+- [x] T3 — Add `.github/workflows/ci.yml` and `.github/dependabot.yml` using verified SHA-pinned actions and least-privilege permissions. After this task: YAML parses cleanly and every push/PR runs typecheck, test, build, and evidence script tests.
 - [ ] T4 — Add `.github/workflows/codeql.yml`, `.github/workflows/scorecard.yml`, and `.github/workflows/release.yml`. After this task: security scanning, Scorecard, and provenance-attested GitHub Releases are wired and locally validated.
 - [ ] T5 — Run local gates (`npm run typecheck`, `npm test`, `npm run build`, and `ekit drift . --min-severity error`, through the host's job queue when configured) and YAML/action-pin verification, and report `SL-006` as `built` pending remote GitHub Actions verification. After this task: every local gate exits `0` with reproducible output.
 
