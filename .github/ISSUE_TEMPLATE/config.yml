@@ -1,0 +1,4 @@
+# Security vulnerabilities must be reported privately through the repository's Security tab
+# ("Report a vulnerability"), per SECURITY.md. Add a `contact_links` entry here once the
+# repository's public URL is finalized for tracked files.
+blank_issues_enabled: false

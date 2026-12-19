@@ -1,0 +1,30 @@
+name: Feature request
+description: Propose a capability or workflow change backed by evidence
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: Describe the concrete problem you ran into.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Behavior changes in this repository cite measurements from real journals or reproducible scripts. Share counts, timings, or failure modes (anonymized — no secrets, home paths, or private repo names).
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the smallest user-visible change that solves the problem, including any `autopilot.yaml` or CLI surface.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: What else did you consider or test?
