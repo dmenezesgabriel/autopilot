@@ -4,6 +4,7 @@ import { loadWorkflow, runDirNameOf, DEFAULT_WORKFLOW_FILE, WorkflowMissingError
 import { selfCommand } from "./self-command.ts";
 import { GitCli } from "./git-probe.ts";
 import { buildReport, formatReport } from "./report.ts";
+import { EMPTY_USAGE } from "./report-usage.ts";
 import { readTranscripts } from "./transcript-stats.ts";
 import type { ChoiceOverride } from "./agent-choice.ts";
 import { AGENT_NAMES, profileFor } from "./agents/index.ts";
@@ -320,7 +321,7 @@ async function report({ context, repoRoot, argv }: CtlInvocation): Promise<strin
   const scopedEvents = sinceMs === undefined ? events : sliceEventsSince(events, sinceMs);
   if (scopedEvents.length === 0) {
     return json
-      ? JSON.stringify({ rows: [], restarts: [], limitWaits: [], limitSwitches: 0, time: null, alerts: analytics.alerts }, null, 2)
+      ? JSON.stringify({ rows: [], restarts: [], limitWaits: [], limitSwitches: 0, time: null, usage: EMPTY_USAGE, alerts: analytics.alerts }, null, 2)
       : `no iterations since ${sinceFlag}`;
   }
   const git = new GitCli(repoRoot);

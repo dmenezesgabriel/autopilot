@@ -36,6 +36,7 @@ const transcript = (sessionId: string, extra: Partial<TranscriptStats>): Transcr
   compactions: 0,
   firstFrameMs: null,
   lastFrameMs: null,
+  byModel: {},
   ...extra,
 });
 
@@ -229,5 +230,106 @@ describe("buildReport", () => {
     assert.equal(report.limitWaits.length, 0);
     assert.equal(report.limitSwitches, 2);
     assert.match(text, /limit waits: 0, planned 0 min, slept 0 min, ended early by the probe 0\nswitched past a limit: 2/);
+  });
+
+  it("aggregates per-model token, prompt, turn-time, skill, and Claude cost usage without double-counting duplicate session ids", async () => {
+    const events: LoopEvent[] = [
+      ev(0, "iteration_started", { row: "R-1", head: "a" }),
+      ev(1, "session_started", { sessionId: "oc", agent: "opencode" }),
+      ev(10, "iteration_done", { head: "b" }),
+      ev(10, "iteration_started", { row: "R-2", head: "b" }),
+      ev(11, "session_started", { sessionId: "dv", agent: "devin" }),
+      ev(20, "iteration_done", { head: "c" }),
+      ev(20, "iteration_started", { row: "R-3", head: "c" }),
+      ev(21, "session_started", { sessionId: "oc", agent: "opencode" }),
+      ev(25, "iteration_done", { head: "d" }),
+      ev(25, "iteration_started", { row: "R-4", head: "d" }),
+      ev(26, "session_started", { sessionId: "cl", agent: "claude" }),
+      ev(30, "iteration_done", { head: "e" }),
+    ];
+    const transcripts = new Map<string, TranscriptStats>([
+      ["oc", transcript("oc", {
+        agent: "opencode",
+        byModel: {
+          "opencode-go/primary": {
+            prompts: 2,
+            promptsWithUsage: 2,
+            turnMs: 1_800_000,
+            tokens: { freshInputTokens: 2_000_000, outputTokens: 100_000, cachedReadTokens: 10_000_000, cachedWriteTokens: 50_000, thoughtTokens: 10_000 },
+            skills: { tdd: 2 },
+          },
+          "opencode-go/fallback": {
+            prompts: 1,
+            promptsWithUsage: 1,
+            turnMs: 600_000,
+            tokens: { freshInputTokens: 500, outputTokens: 100, cachedReadTokens: 0, cachedWriteTokens: 0, thoughtTokens: 0 },
+            skills: {},
+          },
+        },
+      })],
+      ["dv", transcript("dv", {
+        agent: "devin",
+        byModel: {
+          default: {
+            prompts: 1,
+            promptsWithUsage: 1,
+            turnMs: 3_600_000,
+            tokens: { freshInputTokens: 800, outputTokens: 100, cachedReadTokens: 2700, cachedWriteTokens: 0, thoughtTokens: 0 },
+            skills: { prove: 1 },
+          },
+        },
+      })],
+      ["cl", transcript("cl", {
+        agent: "claude",
+        costUsd: 1.75,
+        byModel: {
+          default: {
+            prompts: 1,
+            promptsWithUsage: 1,
+            turnMs: 900_000,
+            tokens: { freshInputTokens: 1500, outputTokens: 300, cachedReadTokens: 0, cachedWriteTokens: 0, thoughtTokens: 0 },
+            skills: {},
+          },
+        },
+      })],
+    ]);
+
+    const report = await buildReport({ events, headNow: "e", commitsBetween: async () => 1, transcripts });
+    const text = formatReport(report);
+
+    assert.equal(report.usage.sessionsWithSkill, 2);
+    assert.equal(report.usage.claudeCostUsd, 1.75);
+    assert.deepEqual(report.usage.topSkills, [
+      { harness: "opencode", skill: "tdd", count: 2 },
+      { harness: "devin", skill: "prove", count: 1 },
+    ]);
+    assert.equal(report.usage.byModel.length, 4);
+    assert.deepEqual(report.usage.byModel[0], {
+      harness: "opencode",
+      model: "opencode-go/primary",
+      prompts: 2,
+      promptsWithUsage: 2,
+      turnMs: 1_800_000,
+      tokens: { freshInputTokens: 2_000_000, outputTokens: 100_000, cachedReadTokens: 10_000_000, cachedWriteTokens: 50_000, thoughtTokens: 10_000 },
+      skills: { tdd: 2 },
+    });
+    assert.match(text, /usage by model:/);
+    assert.match(text, /opencode\s+opencode-go\/primary\s+2\s+2\s+0\.5\s+2\.00M\s+10\.00M\s+50\.0k\s+100\.0k\s+10\.0k/);
+    assert.match(text, /opencode\s+opencode-go\/fallback\s+1\s+1\s+0\.2\s+500\s+0\s+0\s+100\s+0/);
+    assert.match(text, /devin\s+default\s+1\s+1\s+1\.0\s+800\s+2\.7k\s+0\s+100\s+0/);
+    assert.match(text, /skills: 2 session\(s\); top: opencode\/tdd \(2\), devin\/prove \(1\)/);
+    assert.match(text, /claude session cost \(API list price\): \$1\.75/);
+  });
+
+  it("omits the usage section in plain text when no transcript has model usage", async () => {
+    const report = await buildReport({
+      events: JOURNAL,
+      headNow: "zzz",
+      commitsBetween: async () => 0,
+      transcripts: new Map(),
+    });
+
+    assert.equal(report.usage.byModel.length, 0);
+    assert.doesNotMatch(formatReport(report), /usage by model:/);
   });
 });

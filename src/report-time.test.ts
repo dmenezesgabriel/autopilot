@@ -145,7 +145,7 @@ describe("timeSplitOf: where a finished iteration's time went, from the journal"
 });
 
 describe("autopilot report: the time section", () => {
-  const empty = { rows: [], restarts: [], limitWaits: [], limitSwitches: 0 };
+  const empty = { rows: [], restarts: [], limitWaits: [], limitSwitches: 0, usage: { byModel: [], sessionsWithSkill: 0, topSkills: [], claudeCostUsd: 0 } };
 
   it("says what the time split is made of, and that a turn includes the agent's own blocking calls", () => {
     const events = [at(0, "iteration_started"), at(1, "turn_started"), at(31, "turn_ended"), at(31, "awaiting_work"), at(91, "turn_started"), at(100, "turn_ended"), at(100, "iteration_done")];

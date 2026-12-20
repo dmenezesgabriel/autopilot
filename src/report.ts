@@ -9,6 +9,7 @@ import {
   type Restart,
 } from "./report-iterations.ts";
 import { timeLines, timeSplitOf, type TimeSplit } from "./report-time.ts";
+import { usageLines, usageOf, type UsageSummary } from "./report-usage.ts";
 import type { TranscriptStats } from "./transcript-stats.ts";
 
 export type ReportInput = {
@@ -25,7 +26,14 @@ export type ReportRow = IterationRecord & {
   compactions: number;
 };
 
-export type Report = { rows: ReportRow[]; restarts: Restart[]; limitWaits: LimitWait[]; limitSwitches: number; time: TimeSplit | null };
+export type Report = {
+  rows: ReportRow[];
+  restarts: Restart[];
+  limitWaits: LimitWait[];
+  limitSwitches: number;
+  time: TimeSplit | null;
+  usage: UsageSummary;
+};
 
 /**
  * Joins the journal to git and to the transcripts by exact keys: an iteration's session id names its
@@ -40,6 +48,7 @@ export async function buildReport(input: ReportInput): Promise<Report> {
     limitWaits: limitWaitsOf(input.events),
     limitSwitches: limitSwitchesOf(input.events),
     time: timeSplitOf(input.events),
+    usage: usageOf(rows, input.transcripts),
   };
 }
 
@@ -121,8 +130,19 @@ function limitLines(waits: LimitWait[], switches: number): string[] {
   return lines;
 }
 
-/** The report as text: one line per agent and outcome, the unplanned restarts, the limit waits, where the time went. */
+/** The report as text: one line per agent and outcome, the unplanned restarts, the limit waits, where the time went, and per-model usage when recorded. */
 export function formatReport(report: Report): string {
-  const lines = [HEADER, ...groupsOf(report.rows).map(groupLine), "", ...restartLines(report.restarts), "", ...limitLines(report.limitWaits, report.limitSwitches), "", ...timeLines(report.time)];
+  const usage = usageLines(report.usage);
+  const lines = [
+    HEADER,
+    ...groupsOf(report.rows).map(groupLine),
+    "",
+    ...restartLines(report.restarts),
+    "",
+    ...limitLines(report.limitWaits, report.limitSwitches),
+    "",
+    ...timeLines(report.time),
+    ...(usage.length > 0 ? ["", ...usage] : []),
+  ];
   return lines.join("\n");
 }
