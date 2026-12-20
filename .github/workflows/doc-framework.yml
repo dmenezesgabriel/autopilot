@@ -17,4 +17,4 @@ jobs:
   doc-framework:
     permissions:
       contents: read
-    uses: dmenezesgabriel/reusable-actions/.github/workflows/doc-framework.yml@80f27b8b228689d227b8ae09b93fe5fcbbc2845a # main
+    uses: dmenezesgabriel/reusable-actions/.github/workflows/doc-framework.yml@2e70a290b5097f765ef439f85342bca96688b9f0 # v0.1.1
