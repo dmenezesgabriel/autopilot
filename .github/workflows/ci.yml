@@ -1,3 +1,5 @@
+# Pin runners to explicit LTS (`ubuntu-24.04`), never floating `ubuntu-latest`,
+# so upstream GitHub runner image rollouts cannot break CI without an explicit PR.
 name: CI
 
 on:
@@ -15,7 +17,7 @@ concurrency:
 jobs:
   test:
     name: Test and build (Node ${{ matrix.node }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -49,7 +51,7 @@ jobs:
 
   evidence:
     name: Evidence script tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
