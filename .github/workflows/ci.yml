@@ -67,13 +67,13 @@ jobs:
       - name: Run evidence unit tests
         run: python3 -I -m unittest discover -s scripts/evidence
 
-  doc-framework:
+  spec-framework:
     permissions:
       contents: read
-    uses: dmenezesgabriel/reusable-actions/.github/workflows/doc-framework.yml@2e70a290b5097f765ef439f85342bca96688b9f0 # v0.1.1
+    uses: dmenezesgabriel/reusable-actions/.github/workflows/spec-framework.yml@e7848639730b48aae6d1cd2eb0b642aa8a2eee95 # v0.1.2
 
   conventional-commits:
     if: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: read
-    uses: dmenezesgabriel/reusable-actions/.github/workflows/conventional-commits.yml@2e70a290b5097f765ef439f85342bca96688b9f0 # v0.1.1
+    uses: dmenezesgabriel/reusable-actions/.github/workflows/conventional-commits.yml@e7848639730b48aae6d1cd2eb0b642aa8a2eee95 # v0.1.2
