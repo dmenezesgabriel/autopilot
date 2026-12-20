@@ -6,8 +6,7 @@ on:
   pull_request:
     branches: [main]
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -18,6 +17,8 @@ jobs:
     name: Test and build (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -50,6 +51,8 @@ jobs:
     name: Evidence script tests
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,3 +66,14 @@ jobs:
 
       - name: Run evidence unit tests
         run: python3 -I -m unittest discover -s scripts/evidence
+
+  doc-framework:
+    permissions:
+      contents: read
+    uses: dmenezesgabriel/reusable-actions/.github/workflows/doc-framework.yml@2e70a290b5097f765ef439f85342bca96688b9f0 # v0.1.1
+
+  conventional-commits:
+    if: ${{ github.event_name == 'pull_request' }}
+    permissions:
+      contents: read
+    uses: dmenezesgabriel/reusable-actions/.github/workflows/conventional-commits.yml@2e70a290b5097f765ef439f85342bca96688b9f0 # v0.1.1
