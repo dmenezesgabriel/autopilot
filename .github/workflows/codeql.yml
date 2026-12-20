@@ -21,9 +21,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      security-events: write
+      security-events: write # upload CodeQL SARIF results
       contents: read
-      actions: read
+      actions: read # required by CodeQL for GitHub Actions workflow analysis
     strategy:
       fail-fast: false
       matrix:

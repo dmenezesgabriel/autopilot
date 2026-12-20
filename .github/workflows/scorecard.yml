@@ -7,7 +7,11 @@ on:
   push:
     branches: [main]
 
-permissions: read-all
+permissions: {}
+
+concurrency:
+  group: scorecard-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: true
 
 jobs:
   analysis:
@@ -15,8 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      security-events: write
-      id-token: write
+      security-events: write # upload Scorecard SARIF results
+      id-token: write # OIDC token for publish_results
       contents: read
     steps:
       - name: Check out repository
