@@ -1,3 +1,4 @@
+# Pin runners to explicit LTS (`ubuntu-24.04`), never floating `ubuntu-latest`.
 name: CodeQL
 
 on:
@@ -8,8 +9,7 @@ on:
   schedule:
     - cron: "23 4 * * 1"
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: codeql-${{ github.workflow }}-${{ github.ref }}
@@ -18,7 +18,7 @@ concurrency:
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       security-events: write # upload CodeQL SARIF results

@@ -28,6 +28,7 @@ A command-line tool that drives an ACP coding agent through a repository's backl
 | Durable docs never cite ephemeral PRDs or gitignored reference checkouts | [ADR-0001](adr/0001-split-durable-decisions-from-ephemeral-evidence.md) |
 | Effect is adopted module by module, never as a rewrite | [ADR-0002](adr/0002-adopt-effect-and-its-module-shape-incrementally.md) |
 | No private material (home paths, personal names, private repository names) in any tracked file | `src/no-private-material.test.ts` |
+| GitHub Actions workflows pin explicit LTS runners (`ubuntu-24.04`, never floating `ubuntu-latest`), 40-char action SHAs, default-deny `permissions: {}`, `persist-credentials: false`, explicit `timeout-minutes`, and Dependabot 7-day cooldowns | `.github/workflows/` & `.github/dependabot.yml` |
 
 ## 3. Context and scope
 

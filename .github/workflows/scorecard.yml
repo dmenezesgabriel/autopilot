@@ -1,3 +1,4 @@
+# Pin runners to explicit LTS (`ubuntu-24.04`), never floating `ubuntu-latest`.
 name: OpenSSF Scorecard
 
 on:
@@ -16,7 +17,7 @@ concurrency:
 jobs:
   analysis:
     name: Scorecard analysis
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       security-events: write # upload Scorecard SARIF results
