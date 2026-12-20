@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Report it privately through GitHub: open the repository's **Security** tab and choose **Report a vulnerability**.
+Report it privately through GitHub: open the repository's **Security** tab and choose **Report a vulnerability** (see [GitHub Private Vulnerability Reporting](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability)).
 
 Please do not open a public issue or pull request for a vulnerability, and do not post a working exploit anywhere public before a fix is out. This project publishes no email address for reports; the advisory form is the only channel. Private vulnerability reporting is available once the repository is public on GitHub and the feature is enabled in its settings.
 
