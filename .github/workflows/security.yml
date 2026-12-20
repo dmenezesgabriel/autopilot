@@ -1,0 +1,22 @@
+name: Security
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  security:
+    permissions:
+      contents: read
+    uses: dmenezesgabriel/reusable-actions/.github/workflows/security-repo.yml@80f27b8b228689d227b8ae09b93fe5fcbbc2845a # main
+    with:
+      osv_lockfiles: "package-lock.json"
