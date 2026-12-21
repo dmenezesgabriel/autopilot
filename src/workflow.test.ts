@@ -77,6 +77,32 @@ wake: [needs_answer, loop_halted]
     assert.equal(wake.includes("iteration_done"), false);
   });
 
+  it("applies +event and -event relative modifiers onto default wake events without dropping defaults", () => {
+    const defaults = parse("").wake;
+    const added = parse("wake: [+iteration_done]").wake;
+    assert.equal(added.length, defaults.length + 1);
+    assert.ok(added.includes("iteration_done"));
+    for (const event of defaults) assert.ok(added.includes(event), `expected default ${event}`);
+
+    const removed = parse("wake: [-needs_answer_overdue]").wake;
+    assert.equal(removed.length, defaults.length - 1);
+    assert.equal(removed.includes("needs_answer_overdue"), false);
+
+    assert.deepEqual(parse('wake: "+iteration_done"').wake, added);
+    assert.deepEqual(parse("wake: [+iteration_done, -iteration_done]").wake, defaults);
+    assert.deepEqual(parse("wake: [+needs_answer]").wake, defaults);
+    assert.deepEqual(parse("wake: [-iteration_done]").wake, defaults);
+    assert.deepEqual(parse("wake: []").wake, []);
+  });
+
+  it("refuses mixed bare and modifier entries, blanks, bare prefixes, and unknown modifier events", () => {
+    assert.throws(() => parse("wake: [needs_answer, +iteration_done]"), /cannot mix \+event\/-event modifiers/);
+    assert.throws(() => parse('wake: [""]'), /wake: unknown event ""/);
+    assert.throws(() => parse('wake: ["+"]'), /wake: unknown event ""/);
+    assert.throws(() => parse('wake: ["-"]'), /wake: unknown event ""/);
+    assert.throws(() => parse("wake: [+iteration_dnoe]"), /wake: unknown event "iteration_dnoe".*autopilot events/);
+  });
+
   it("takes a single string for rules as one line", () => {
     assert.deepEqual(parse("rules: Only one.").rules, ["Only one."]);
   });
@@ -99,7 +125,7 @@ describe("parseWorkflow refusals", () => {
   it("refuses text that is not YAML, a pattern that is not a regular expression, and an event it never emits", () => {
     assert.throws(() => parse("a: [1"), /not valid YAML/);
     assert.throws(() => parse("preflight: { leftover: [{ match: '(' }] }"), /leftover\[0\]\.match: not a valid regular expression/);
-    assert.throws(() => parse("wake: [iteration_dnoe]"), /wake: expected an event name/);
+    assert.throws(() => parse("wake: [iteration_dnoe]"), /wake: unknown event "iteration_dnoe".*autopilot events/);
   });
 });
 
@@ -461,6 +487,59 @@ describe("finish checks and session guards with extends", () => {
 
       await writeFile(join(dir, "override.yaml"), "version: 1\nextends: base.yaml\nanswers: { on_timeout: default }\n");
       assert.deepEqual((await loadWorkflow(join(dir, "override.yaml"), true)).answers, { onTimeout: "default" });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("composes wake modifiers across single, chained, and multi-base extends files", async () => {
+    const defaults = parse("").wake;
+    const dir = await mkdtemp(join(tmpdir(), "wf-wake-extends-"));
+    try {
+      // Base omits, child adds
+      await writeFile(join(dir, "empty-base.yaml"), "version: 1\n");
+      await writeFile(join(dir, "child-add.yaml"), "version: 1\nextends: empty-base.yaml\nwake: [+iteration_done]\n");
+      assert.equal((await loadWorkflow(join(dir, "child-add.yaml"), true)).wake.length, defaults.length + 1);
+
+      // Base adds, child omits
+      await writeFile(join(dir, "mod-base.yaml"), "version: 1\nwake: [+iteration_done]\n");
+      await writeFile(join(dir, "child-inherit.yaml"), "version: 1\nextends: mod-base.yaml\n");
+      assert.ok((await loadWorkflow(join(dir, "child-inherit.yaml"), true)).wake.includes("iteration_done"));
+
+      // Base adds, child removes another default and cancels / keeps
+      await writeFile(join(dir, "child-mod.yaml"), "version: 1\nextends: mod-base.yaml\nwake: [-needs_answer_overdue]\n");
+      const modMerged = (await loadWorkflow(join(dir, "child-mod.yaml"), true)).wake;
+      assert.equal(modMerged.length, defaults.length);
+      assert.ok(modMerged.includes("iteration_done"));
+      assert.equal(modMerged.includes("needs_answer_overdue"), false);
+
+      await writeFile(join(dir, "child-cancel.yaml"), "version: 1\nextends: mod-base.yaml\nwake: [-iteration_done]\n");
+      assert.deepEqual((await loadWorkflow(join(dir, "child-cancel.yaml"), true)).wake, defaults);
+
+      // Base replacement + child modifier
+      await writeFile(join(dir, "replace-base.yaml"), "version: 1\nwake: [needs_answer, loop_halted]\n");
+      await writeFile(join(dir, "child-on-replace.yaml"), "version: 1\nextends: replace-base.yaml\nwake: [+iteration_done, -needs_answer]\n");
+      assert.deepEqual((await loadWorkflow(join(dir, "child-on-replace.yaml"), true)).wake, ["loop_halted", "iteration_done"]);
+
+      // Base modifiers + child replacement (including empty list)
+      await writeFile(join(dir, "child-replace.yaml"), "version: 1\nextends: mod-base.yaml\nwake: [needs_answer]\n");
+      assert.deepEqual((await loadWorkflow(join(dir, "child-replace.yaml"), true)).wake, ["needs_answer"]);
+      await writeFile(join(dir, "child-empty.yaml"), "version: 1\nextends: mod-base.yaml\nwake: []\n");
+      assert.deepEqual((await loadWorkflow(join(dir, "child-empty.yaml"), true)).wake, []);
+
+      // Multi-base mixin: modifier base applies on top of replacement base
+      await writeFile(join(dir, "mixin-add.yaml"), "version: 1\nwake: [+iteration_done]\n");
+      await writeFile(join(dir, "multi-mixin.yaml"), "version: 1\nextends: [replace-base.yaml, mixin-add.yaml]\nwake: [-needs_answer]\n");
+      assert.deepEqual((await loadWorkflow(join(dir, "multi-mixin.yaml"), true)).wake, ["loop_halted", "iteration_done"]);
+
+      // Multi-base replacement after modifier base replaces it
+      await writeFile(join(dir, "multi-replace.yaml"), "version: 1\nextends: [mod-base.yaml, replace-base.yaml]\nwake: [+order_closed]\n");
+      assert.deepEqual((await loadWorkflow(join(dir, "multi-replace.yaml"), true)).wake, ["needs_answer", "loop_halted", "order_closed"]);
+
+      // Invalid base wake fails fast even when child replaces wake
+      await writeFile(join(dir, "bad-base.yaml"), "version: 1\nwake: [+not_an_event]\n");
+      await writeFile(join(dir, "child-hides-bad.yaml"), "version: 1\nextends: bad-base.yaml\nwake: [needs_answer]\n");
+      await assert.rejects(() => loadWorkflow(join(dir, "child-hides-bad.yaml"), true), /bad-base\.yaml\.wake: unknown event "not_an_event"/);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

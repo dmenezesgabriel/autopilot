@@ -89,6 +89,28 @@ describe("autopilot validate: what it says of a file and of the next session", (
     await assert.rejects(() => validate(["--repo", repo, "--bogus"]), /unknown argument/);
   });
 
+  it("expands wake modifiers in validate, --resolved, and --json including across extends", async () => {
+    await writeFile(join(repo, "base.yaml"), "version: 1\nwake: [+iteration_done]\n");
+    await writeFile(join(repo, "autopilot.yaml"), "version: 1\nextends: base.yaml\nwake: [-needs_answer_overdue]\n");
+
+    const plain = await validate(["--repo", repo]);
+    assert.match(plain, /wake: .*iteration_done/);
+    assert.doesNotMatch(plain, /wake: .*needs_answer_overdue/);
+
+    const resolvedYaml = await validate(["--repo", repo, "--resolved"]);
+    const reparsed = parseWorkflow(resolvedYaml, "resolved.yaml");
+    assert.ok(reparsed.wake.includes("iteration_done"));
+    assert.ok(reparsed.wake.includes("needs_answer"));
+    assert.equal(reparsed.wake.includes("needs_answer_overdue"), false);
+
+    const asJson = JSON.parse(await validate(["--repo", repo, "--json"])) as {
+      resolved: { wake: string[] };
+    };
+    assert.equal(asJson.resolved.wake.length, 24);
+    assert.ok(asJson.resolved.wake.includes("iteration_done"));
+    assert.equal(asJson.resolved.wake.includes("needs_answer_overdue"), false);
+  });
+
   it("exposes schemaCommand in human and --json JSON Schema formats", () => {
     const human = schemaCommand([]);
     assert.match(human, /autopilot\.yaml schema \(version 1\)/);

@@ -228,6 +228,31 @@ describe("autopilot wait: one call per wake-up", () => {
     assert.match(filtered.lines[0] ?? "", /"type":"loop_halted"/);
   });
 
+  it("wakes on workflow wake modifiers without --types while keeping --types as a per-call override", async () => {
+    await writeFile(join(repo, "autopilot.yaml"), "version: 1\nwake: [+iteration_done]\n");
+    await runWait("--from-now");
+    await appendFile(
+      journal,
+      event("iteration_done", { head: "def" }) + event("needs_answer", { id: "q9", questions: [] }),
+    );
+
+    const first = await runWait();
+    const second = await runWait();
+
+    assert.equal(first.code, 0);
+    assert.match(first.lines[0] ?? "", /"type":"iteration_done"/);
+    assert.equal(second.code, 0);
+    assert.match(second.lines[0] ?? "", /"id":"q9"/);
+
+    await appendFile(
+      journal,
+      event("iteration_done", { head: "ghi" }) + event("loop_halted", { reason: "stopped" }),
+    );
+    const overridden = await runWait("--types", "-iteration_done");
+    assert.equal(overridden.code, 0);
+    assert.match(overridden.lines[0] ?? "", /"type":"loop_halted"/);
+  });
+
   it("refuses a --types entry that names no event or mixes modifiers with replacement names", async () => {
     await assert.rejects(() => runWait("--types", "iteration_dnoe"), /iteration_dnoe/);
     await assert.rejects(() => runWait("--types", "+iteration_dnoe"), /iteration_dnoe/);

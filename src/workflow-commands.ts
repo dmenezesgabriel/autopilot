@@ -4,7 +4,7 @@ import { relative, resolve } from "node:path";
 import { runDirFor, runDirOf, splitRepo } from "./ctl.ts";
 import { describeChoice } from "./agent-choice.ts";
 import { describeNextSession } from "./next-session.ts";
-import { EVENTS, EVENT_NAMES, isEventName, type EventName, type EventSpec, type LoopEvent } from "./event-registry.ts";
+import { EVENTS, EVENT_NAMES, resolveWakeEvents, type EventName, type EventSpec, type LoopEvent } from "./event-registry.ts";
 import { requiredValue } from "./flags.ts";
 import { describeGuide } from "./guide.ts";
 import { isIgnoredByGit } from "./git-probe.ts";
@@ -219,36 +219,7 @@ export async function watch(args: string[], out: (line: string) => void, signal:
  */
 function wakeTypesOf(rest: string[], workflow: Workflow): readonly EventName[] {
   const types = requiredValue(rest, "--types", "a comma-separated list of event names");
-  return types === null ? workflow.wake : parseWatchTypes(types, workflow.wake);
-}
-
-/**
- * Validates `--types` against the event registry so typos and retired event names fail fast.
- * Accepts either a replacement list (`a,b`) or relative modifiers (`+a,-b`) against the workflow's wake list,
- * so orchestrators can add `iteration_done` without hand-listing (or accidentally dropping) default escalations.
- */
-function parseWatchTypes(raw: string, base: readonly EventName[]): EventName[] {
-  const parts = raw.split(",").map((name) => name.trim());
-  const isModifier = (part: string): boolean => part.startsWith("+") || part.startsWith("-");
-  const hasModifier = parts.some(isModifier);
-  const hasPlain = parts.some((part) => !isModifier(part));
-  if (hasModifier && hasPlain) {
-    throw new Error("--types: cannot mix +event/-event modifiers with a replacement list");
-  }
-  const names = parts.map((part) => (hasModifier ? part.slice(1) : part));
-  const unknown = names.filter((name) => !isEventName(name));
-  if (unknown.length > 0) {
-    const quoted = unknown.map((name) => JSON.stringify(name)).join(", ");
-    throw new Error(`--types: unknown event ${quoted} (${EVENT_NAMES.length} known; see \`autopilot events\`)`);
-  }
-  if (!hasModifier) return names as EventName[];
-  const selected = new Set<EventName>(base);
-  for (const part of parts) {
-    const name = part.slice(1) as EventName;
-    if (part.startsWith("+")) selected.add(name);
-    else selected.delete(name);
-  }
-  return [...selected];
+  return types === null ? workflow.wake : resolveWakeEvents(types.split(","), workflow.wake, "--types");
 }
 
 /** `--timeout` in seconds, 270 by default: the longest single wait a Devin orchestrator has been seen to block on. */

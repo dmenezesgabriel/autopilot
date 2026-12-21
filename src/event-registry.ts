@@ -118,6 +118,66 @@ export function isEventName(name: string): name is EventName {
   return Object.hasOwn(EVENTS, name);
 }
 
+/** One relative adjustment to a wake event list. */
+export type WakeModifier = { readonly op: "+" | "-"; readonly event: EventName };
+
+/** Parsed `wake:` or `--types` specification: either a full replacement or relative modifiers. */
+export type WakeSpec =
+  | { readonly kind: "replace"; readonly events: EventName[] }
+  | { readonly kind: "modify"; readonly modifiers: WakeModifier[] };
+
+/**
+ * Parses and validates wake entries against {@link EVENT_NAMES}.
+ * Accepts either a replacement list (`a`, `b`) or relative modifiers (`+a`, `-b`), rejecting mixed lists,
+ * blank entries, and unknown event names with one shared error format.
+ */
+export function parseWakeEntries(entries: readonly string[], where: string): WakeSpec {
+  const parts = entries.map((entry) => entry.trim());
+  const isModifier = (part: string): boolean => part.startsWith("+") || part.startsWith("-");
+  const hasModifier = parts.some(isModifier);
+  const hasPlain = parts.some((part) => !isModifier(part));
+  if (hasModifier && hasPlain) {
+    throw new Error(`${where}: cannot mix +event/-event modifiers with a replacement list`);
+  }
+  const names = parts.map((part) => (hasModifier ? part.slice(1) : part));
+  const unknown = names.filter((name) => !isEventName(name));
+  if (unknown.length > 0) {
+    const quoted = unknown.map((name) => JSON.stringify(name)).join(", ");
+    throw new Error(`${where}: unknown event ${quoted} (${EVENT_NAMES.length} known; see \`autopilot events\`)`);
+  }
+  if (!hasModifier) return { kind: "replace", events: names as EventName[] };
+  return {
+    kind: "modify",
+    modifiers: parts.map((part) => ({
+      op: part.startsWith("+") ? "+" : "-",
+      event: part.slice(1) as EventName,
+    })),
+  };
+}
+
+/** Applies a parsed {@link WakeSpec} on top of `base` (preserving order and deduplicating modifiers). */
+export function applyWakeSpec(spec: WakeSpec, base: readonly EventName[]): EventName[] {
+  if (spec.kind === "replace") return [...spec.events];
+  const selected = new Set<EventName>(base);
+  for (const mod of spec.modifiers) {
+    if (mod.op === "+") {
+      selected.add(mod.event);
+      continue;
+    }
+    selected.delete(mod.event);
+  }
+  return [...selected];
+}
+
+/** Validates and resolves wake entries against `base` in one call. */
+export function resolveWakeEvents(
+  entries: readonly string[],
+  base: readonly EventName[],
+  where: string,
+): EventName[] {
+  return applyWakeSpec(parseWakeEntries(entries, where), base);
+}
+
 /** The events a watching orchestrator is woken for when the workflow does not say: the decisions, and the alerts that need a person. */
 export function defaultWakeEvents(): EventName[] {
   return EVENT_NAMES.filter((name) => specOf(name).kind === "decision" || specOf(name).wake === true);
