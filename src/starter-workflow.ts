@@ -113,10 +113,8 @@ session:
 answers:
   on_timeout: ${D.answers.onTimeout}              # default | wait: unanswered questions take Recommended/first after 60m, or wait; replies keep their default
 
-# wake:                            # events that wake \`autopilot watch\`/\`wait\` (omit for the default escalation set)
-#   - needs_answer
-#   - needs_reply
-#   - loop_halted
+# wake:                            # events that wake \`autopilot watch\`/\`wait\`: +event/-event adjusts defaults or extends base; bare names replace them
+#   - +iteration_done
 
 # Event handlers. Decision actions (answer, reply, yield) are first-match; side effects (run, check, use, stop) fan out.
 # Conditions support field matchers plus \`not:\` and \`any:\`. Run/check default timeout: ${D.handlers.runTimeoutSeconds}s (retry: ${D.handlers.retryAttempts} attempt, ${D.handlers.retryDelaySeconds}s delay).

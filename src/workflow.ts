@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { AGENT_NAMES, profileFor } from "./agents/index.ts";
-import { EVENT_NAMES, defaultWakeEvents, isEventName, type EventName } from "./event-registry.ts";
+import { applyWakeSpec, defaultWakeEvents, parseWakeEntries, resolveWakeEvents, type EventName } from "./event-registry.ts";
 import { asObject, bool, fail, lines, list, number, onlyKeys, optionalText, oneOf, regex, text, type Obj } from "./shape.ts";
 import type { WrapperRule } from "./process-wrapper.ts";
 import { sameChoice, type AgentChoice, type HarnessSettings } from "./agent-choice.ts";
@@ -413,10 +413,21 @@ function wrapperRules(preflight: Obj, name: string): WrapperRule[] {
 
 function wakeEvents(raw: Obj, name: string): EventName[] {
   if (raw["wake"] === undefined) return defaultWakeEvents();
-  return lines(raw, "wake", name).map((event) => {
-    if (isEventName(event)) return event;
-    return fail(`${name}.wake`, `an event name (${EVENT_NAMES.length} known; see \`autopilot events\`)`, event);
-  });
+  return resolveWakeEvents(lines(raw, "wake", name), defaultWakeEvents(), `${name}.wake`);
+}
+
+function canonicalWakeModifiers(spec: Extract<ReturnType<typeof parseWakeEntries>, { kind: "modify" }>): string[] {
+  return spec.modifiers.map((mod) => `${mod.op}${mod.event}`);
+}
+
+function mergeWake(base: unknown, child: unknown, baseName: string, childName: string): string[] | undefined {
+  if (child === undefined) return base === undefined ? undefined : lines({ wake: base }, "wake", baseName);
+  const childSpec = parseWakeEntries(lines({ wake: child }, "wake", childName), `${childName}.wake`);
+  if (childSpec.kind === "replace") return childSpec.events;
+  if (base === undefined) return canonicalWakeModifiers(childSpec);
+  const baseSpec = parseWakeEntries(lines({ wake: base }, "wake", baseName), `${baseName}.wake`);
+  if (baseSpec.kind === "replace") return applyWakeSpec(childSpec, baseSpec.events);
+  return [...canonicalWakeModifiers(baseSpec), ...canonicalWakeModifiers(childSpec)];
 }
 
 /** A workflow file that was asked for and is not there, as opposed to one that is there and does not read. */
@@ -511,7 +522,7 @@ function mergeSession(base: unknown, child: unknown): Obj {
   return out;
 }
 
-function mergeWorkflowObjects(base: Obj, child: Obj): Obj {
+function mergeWorkflowObjects(base: Obj, child: Obj, baseName: string, childName: string): Obj {
   const merged: Obj = { ...base, ...child };
   delete merged["extends"];
   if (base["harnesses"] !== undefined || child["harnesses"] !== undefined) {
@@ -544,6 +555,8 @@ function mergeWorkflowObjects(base: Obj, child: Obj): Obj {
   if (base["answers"] !== undefined || child["answers"] !== undefined) {
     merged["answers"] = { ...asPlainObj(base["answers"]), ...asPlainObj(child["answers"]) };
   }
+  const mergedWake = mergeWake(base["wake"], child["wake"], baseName, childName);
+  if (mergedWake !== undefined) merged["wake"] = mergedWake;
   return merged;
 }
 
@@ -556,8 +569,12 @@ async function readMergedRawWorkflow(filePath: string, trail: Set<string>): Prom
   const raw = asObject(readYaml(await readFile(abs, "utf8"), filePath) ?? {}, filePath);
   onlyKeys(raw, WORKFLOW_TOP_KEYS, filePath);
   checkedSchemaVersion(raw, filePath);
+  if (raw["wake"] !== undefined) {
+    parseWakeEntries(lines(raw, "wake", filePath), `${filePath}.wake`);
+  }
   const bases = lines(raw, "extends", filePath);
   let acc: Obj = {};
+  let accName = filePath;
   const extendedFrom: string[] = [];
   for (const ref of bases) {
     const basePath = resolveRefPath(ref, abs);
@@ -571,13 +588,14 @@ async function readMergedRawWorkflow(filePath: string, trail: Set<string>): Prom
       throw error;
     }
     extendedFrom.push(...base.extendedFrom, ref);
-    acc = mergeWorkflowObjects(acc, base.raw);
+    acc = mergeWorkflowObjects(acc, base.raw, accName, basePath);
+    accName = basePath;
   }
   // Keep rules_files resolved relative to the file that declared them!
   const ownRulesFiles = lines(raw, "rules_files", filePath).map((ref) => resolveRefPath(ref, abs));
   const ownRaw: Obj = ownRulesFiles.length > 0 ? { ...raw, rules_files: ownRulesFiles } : raw;
   return {
-    raw: bases.length === 0 ? ownRaw : mergeWorkflowObjects(acc, ownRaw),
+    raw: bases.length === 0 ? ownRaw : mergeWorkflowObjects(acc, ownRaw, accName, filePath),
     extendedFrom,
   };
 }

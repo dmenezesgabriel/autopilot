@@ -65,6 +65,26 @@ describe("workflow schema and defaults single source of truth", () => {
     assert.equal(actual, expected, "regenerate schema/autopilot.v1.schema.json from buildWorkflowJsonSchema()");
   });
 
+  it("describes bare and +event/-event modifier forms for wake without allowing mixed arrays", () => {
+    const schema = buildWorkflowJsonSchema();
+    const wakeProp = (schema["properties"] as Record<string, Record<string, unknown>>)["wake"]!;
+    const branches = wakeProp["oneOf"] as Array<Record<string, unknown>>;
+
+    assert.equal(branches.length, 4);
+    const bareString = branches[0]!;
+    const modString = branches[1]!;
+    const bareArray = branches[2]!;
+    const modArray = branches[3]!;
+    assert.ok((bareString["enum"] as string[]).includes("iteration_done"));
+    assert.equal((bareString["enum"] as string[]).includes("+iteration_done"), false);
+    assert.ok((modString["enum"] as string[]).includes("+iteration_done"));
+    assert.ok((modString["enum"] as string[]).includes("-needs_answer_overdue"));
+    assert.equal(bareArray["minItems"], undefined);
+    assert.equal(modArray["minItems"], 1);
+    assert.ok(((modArray["items"] as Record<string, unknown>)["enum"] as string[]).includes("+iteration_done"));
+    assert.match(formatWorkflowSchema(), /\+event.*-event/);
+  });
+
   it("covers every top-level key in WORKFLOW_OPTIONS and formats cleanly for the CLI", () => {
     const coveredTopKeys = new Set(WORKFLOW_OPTIONS.map((option) => option.path.split(".")[0]));
     for (const key of WORKFLOW_TOP_KEYS) {

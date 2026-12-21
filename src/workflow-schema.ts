@@ -311,10 +311,10 @@ export const WORKFLOW_OPTIONS: readonly OptionSpec[] = [
   {
     section: "Orchestrator Wake & Event Handlers",
     path: "wake",
-    type: "EventName | EventName[]",
+    type: "EventName | EventName[] | (+EventName | -EventName)[]",
     default: `${defaultWakeEvents().length} default escalation events`,
     reload: "per-iteration",
-    summary: "Events that wake `autopilot watch`/`wait` when unhandled (see `autopilot events`).",
+    summary: "Events that wake `autopilot watch`/`wait` when unhandled; use `+event`/`-event` to adjust defaults or base `extends:` without replacing them (see `autopilot events`).",
   },
   {
     section: "Orchestrator Wake & Event Handlers",
@@ -359,6 +359,8 @@ type JsonObject = Record<string, unknown>;
 const REACTABLE_EVENTS: readonly EventName[] = EVENT_NAMES.filter(
   (name) => !name.startsWith("workflow_"),
 );
+
+const WAKE_MODIFIER_NAMES: readonly string[] = EVENT_NAMES.flatMap((name) => [`+${name}`, `-${name}`]);
 
 function harnessPropertiesSchema(): JsonObject {
   const properties: JsonObject = {};
@@ -866,13 +868,20 @@ export function buildWorkflowJsonSchema(): JsonObject {
         },
       },
       wake: {
-        description: "Events that wake `autopilot watch` and `autopilot wait` when unhandled.",
+        description:
+          "Events that wake `autopilot watch` and `autopilot wait` when unhandled. Supply bare event names to replace the list (or base `extends:` list), or `+event`/`-event` modifiers to add to or remove from it; mixing bare names and modifiers is rejected.",
         default: defaultWakeEvents(),
         oneOf: [
           { type: "string", enum: [...EVENT_NAMES] },
+          { type: "string", enum: [...WAKE_MODIFIER_NAMES] },
           {
             type: "array",
             items: { type: "string", enum: [...EVENT_NAMES] },
+          },
+          {
+            type: "array",
+            minItems: 1,
+            items: { type: "string", enum: [...WAKE_MODIFIER_NAMES] },
           },
         ],
       },
