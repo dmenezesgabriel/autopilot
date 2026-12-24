@@ -237,7 +237,7 @@ describe("HostAdmissionQueue", () => {
       const res = await q.tryAcquire();
       if (res.kind !== "acquired") process.exit(2);
       process.stdout.write("HELD\\n");
-      await new Promise(() => {});
+      setInterval(() => {}, 60_000); // a pending promise alone does not keep Node alive: the victim would exit by itself
     `;
     const victim = spawn(
       process.execPath,

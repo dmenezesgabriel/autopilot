@@ -214,6 +214,14 @@ export const WORKFLOW_OPTIONS: readonly OptionSpec[] = [
   },
   {
     section: "Preflight & Host Safety",
+    path: "preflight.min_available_gb",
+    type: "number (>= 0)",
+    default: String(WORKFLOW_DEFAULTS.preflight.minAvailableGb),
+    reload: "per-iteration",
+    summary: "Minimum available memory (GiB, Linux MemAvailable) before starting a session (0: off).",
+  },
+  {
+    section: "Preflight & Host Safety",
     path: "preflight.queue",
     type: "{ dir?, slots, priority?, max_wait_minutes? }",
     default: `slots: ${WORKFLOW_DEFAULTS.preflight.queue.slots} (off), priority: ${WORKFLOW_DEFAULTS.preflight.queue.priority}, max_wait_minutes: ${WORKFLOW_DEFAULTS.preflight.queue.maxWaitMinutes}`,
@@ -653,6 +661,7 @@ export function buildWorkflowJsonSchema(): JsonObject {
           max_load: WORKFLOW_DEFAULTS.preflight.maxLoad,
           memory_stall_pct: WORKFLOW_DEFAULTS.preflight.memoryStallPct,
           min_free_gb: WORKFLOW_DEFAULTS.preflight.minFreeGb,
+          min_available_gb: WORKFLOW_DEFAULTS.preflight.minAvailableGb,
           wrappers: [],
           leftover: [],
           reap_ignore: [],
@@ -682,6 +691,12 @@ export function buildWorkflowJsonSchema(): JsonObject {
             minimum: 0,
             default: WORKFLOW_DEFAULTS.preflight.minFreeGb,
             description: "Minimum free GiB on run_dir volume and /tmp before starting a session (0 disables).",
+          },
+          min_available_gb: {
+            type: "number",
+            minimum: 0,
+            default: WORKFLOW_DEFAULTS.preflight.minAvailableGb,
+            description: "Minimum available memory (GiB, Linux MemAvailable) before starting a session (0 disables).",
           },
           queue: {
             type: "object",
@@ -1151,6 +1166,7 @@ export function resolvedWorkflowObject(workflow: Workflow): JsonObject {
     max_load: workflow.maxLoad,
     memory_stall_pct: workflow.memoryStallPct,
     min_free_gb: workflow.minFreeGb,
+    min_available_gb: workflow.minAvailableGb,
     ...(workflow.queue === null
       ? {}
       : {
