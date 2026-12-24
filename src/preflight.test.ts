@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HostAdmissionQueue } from "./host-queue.ts";
 import {
+  availableMemoryOf,
   hostBusyReason,
   leftoversIn,
   memoryStallOf,
@@ -73,6 +74,9 @@ describe("hostBusyReason", () => {
     const tmpReason = hostBusyReason({ ...CALM, freeBytes: 20 * GIB, tmpFreeBytes: 0.25 * GIB }, LIMIT, 1);
     assertContains(tmpReason, "0.25 GiB free on /tmp");
     assertContains(tmpReason, "limit 1 GiB");
+
+    const ramReason = hostBusyReason({ ...CALM, tmpFreeBytes: 0.25 * GIB, tmpInMemory: true }, LIMIT, 1);
+    assertContains(ramReason, "0.25 GiB free on /tmp, which is RAM");
   });
 });
 
@@ -83,6 +87,12 @@ describe("host readings", () => {
     assert.equal(memoryStallOf(text), 2.5);
     assert.equal(memoryStallOf(null), 0);
     assert.equal(memoryStallOf("unexpected"), 0);
+  });
+
+  it("reads available memory from Linux's meminfo text, and as unknown when there is no such file or line", () => {
+    assert.equal(availableMemoryOf("MemTotal:       32054272 kB\nMemAvailable:    4194304 kB\n"), 4 * 1024 ** 3);
+    assert.equal(availableMemoryOf("MemTotal:       32054272 kB\n"), null);
+    assert.equal(availableMemoryOf(null), null);
   });
 
   it("reads this host without throwing, on a kernel with or without pressure files", async () => {
@@ -432,6 +442,33 @@ describe("waitUntilReady", () => {
     assert.equal(result.kind, "ready");
     assert.equal(host.events.length, 1);
     assertContains(String(host.events[0]?.["reason"]), "0.40 GiB free on disk");
+  });
+
+  it("waits while available memory is below minAvailableGb, reporting once while it fluctuates, and goes once it returns", async () => {
+    const GIB = 1024 ** 3;
+    const host = new FakeHost();
+    host.readings = { ...CALM, availableMemoryBytes: 1.09 * GIB };
+    const clock = new FakeClock((now) => {
+      if (now >= 60_000) host.readings = { ...CALM, availableMemoryBytes: 0.78 * GIB };
+      if (now >= 180_000) host.readings = { ...CALM, availableMemoryBytes: 4 * GIB };
+    });
+
+    const result = await waitUntilReady({ ...host.deps(clock), minAvailableGb: 4 });
+
+    assert.equal(result.kind, "ready");
+    assert.equal(clock.now(), 180_000);
+    assert.equal(host.events.length, 1);
+    assertContains(String(host.events[0]?.["reason"]), "1.09 GiB of memory available (limit 4 GiB)");
+  });
+
+  it("starts whatever memory is available when the floor is 0 or the host does not report it", async () => {
+    const host = new FakeHost();
+    host.readings = { ...CALM, availableMemoryBytes: 1 };
+    assert.equal((await waitUntilReady({ ...host.deps(new FakeClock()), minAvailableGb: 0 })).kind, "ready");
+
+    host.readings = { ...CALM, availableMemoryBytes: null };
+    assert.equal((await waitUntilReady({ ...host.deps(new FakeClock()), minAvailableGb: 4 })).kind, "ready");
+    assert.deepEqual(host.events, []);
   });
 
   it("holds while paused without emitting preflight_stuck, and resumes cleanly once PAUSE is cleared", async () => {

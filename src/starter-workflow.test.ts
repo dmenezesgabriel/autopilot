@@ -29,6 +29,7 @@ describe("STARTER_WORKFLOW", () => {
     assert.equal(starter.hostCheck, minimal.hostCheck);
     assert.equal(starter.memoryStallPct, minimal.memoryStallPct);
     assert.equal(starter.minFreeGb, minimal.minFreeGb);
+    assert.equal(starter.minAvailableGb, minimal.minAvailableGb);
     assert.equal(starter.limitProbe, minimal.limitProbe);
     assert.deepEqual(starter.finish, minimal.finish);
     assert.deepEqual(starter.sessionGuards, minimal.sessionGuards);

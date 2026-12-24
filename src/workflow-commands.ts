@@ -127,7 +127,7 @@ function describeWorkflow(workflow: Workflow): string[] {
     `  prompt ${workflow.prompt}; run dir ${workflow.runDir}; backlog ${describeBacklog(workflow)}`,
     ...(envKeys.length > 0 ? [`  env: ${envKeys.join(", ")}`] : []),
     `  harness ${workflow.harness ?? "claude (default)"}${harnessSummary(workflow)}; plan follow-up ${workflow.planFollowUp ?? "none"}; ${rulesText}`,
-    `  preflight: host_check ${workflow.hostCheck ? "on" : "off"} (memory stall ${workflow.memoryStallPct}%, min free ${workflow.minFreeGb} GiB${maxLoadText}), ${workflow.leftover.rules.length} leftover, ${workflow.leftover.wrappers.length} wrappers, ${workflow.reapIgnore.length} reap_ignore${queueText}; limit probe ${workflow.limitProbe}`,
+    `  preflight: host_check ${workflow.hostCheck ? "on" : "off"} (memory stall ${workflow.memoryStallPct}%, min free ${workflow.minFreeGb} GiB, min available memory ${workflow.minAvailableGb} GiB${maxLoadText}), ${workflow.leftover.rules.length} leftover, ${workflow.leftover.wrappers.length} wrappers, ${workflow.reapIgnore.length} reap_ignore${queueText}; limit probe ${workflow.limitProbe}`,
     `  fallback: ${describeFallback(workflow)}`,
     `  finish: ${finishText}; session guards: ${guardsText}`,
     `  answers: on_timeout ${workflow.answers.onTimeout}`,

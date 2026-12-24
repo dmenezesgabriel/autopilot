@@ -13,6 +13,7 @@ import { readYaml } from "./yaml-reader.ts";
 import { parsePlanStages } from "./plan-stages.ts";
 import type { LimitProbeKind } from "./limit-probe.ts";
 import { parseFinishConfig, type FinishConfig } from "./finish-checks.ts";
+import { hostPolicyPath, readHostPolicy } from "./host-policy.ts";
 import { defaultHostQueueDir, type HostQueueConfig } from "./host-queue.ts";
 import { parseSessionGuards, type SessionGuard } from "./session-guards.ts";
 import type { AnswerTimeoutPolicy } from "./mailbox.ts";
@@ -30,7 +31,7 @@ export type LeftoverRule = { match: RegExp; alsoMatch: RegExp | null };
 export type Workflow = {
   /** The schema version the file declared; always {@link WORKFLOW_SCHEMA_VERSION}, since a file of another version is refused. */
   schemaVersion: number;
-  /** Base workflow files merged underneath this file via `extends:` (in merge order). */
+  /** Files merged underneath this one, in merge order: the host policy when there is one, then the `extends:` bases. */
   extends: string[];
   prompt: string;
   runDir: string;
@@ -53,7 +54,7 @@ export type Workflow = {
   leftover: { rules: LeftoverRule[]; wrappers: WrapperRule[] };
   /** Process patterns exempted from end-of-session reaping (shared host daemons such as adb or Gradle). */
   reapIgnore: LeftoverRule[];
-  /** Whether a busy host (load above max_load/cores, tasks stalled for memory, low disk) holds a new session back. */
+  /** Whether a busy host (load above max_load/cores, tasks stalled for memory, low memory, low disk) holds a new session back. */
   hostCheck: boolean;
   /** 1-minute load ceiling before holding a new session; null uses CPU core count, 0 disables the load check while keeping memory/disk checks active. */
   maxLoad: number | null;
@@ -61,6 +62,8 @@ export type Workflow = {
   memoryStallPct: number;
   /** A new session waits while free disk space on the run directory's volume is below this many GiB; 0 disables the check. */
   minFreeGb: number;
+  /** A new session waits while available memory is below this many GiB; 0 disables the check. */
+  minAvailableGb: number;
   /** Optional host-wide priority queue & slot cap (`preflight.queue`); null when omitted or `slots: 0`. */
   queue: HostQueueConfig | null;
   limitProbe: LimitProbeKind;
@@ -145,7 +148,7 @@ function parseWorkflowObject(raw: Obj, name: string, extendedFrom?: string[]): W
   const schemaVersion = checkedSchemaVersion(raw, name);
   const declaredExtends = lines(raw, "extends", name);
   const plan = section(raw, "plan", ["follow_up", "stages"], name);
-  const preflight = section(raw, "preflight", ["leftover", "wrappers", "reap_ignore", "host_check", "max_load", "memory_stall_pct", "min_free_gb", "queue"], name);
+  const preflight = section(raw, "preflight", ["leftover", "wrappers", "reap_ignore", "host_check", "max_load", "memory_stall_pct", "min_free_gb", "min_available_gb", "queue"], name);
   const limits = section(raw, "limits", ["probe", "fallback"], name);
   const answers = section(raw, "answers", ["on_timeout"], name);
   const harnesses = harnessTable(raw, name);
@@ -167,7 +170,8 @@ function parseWorkflowObject(raw: Obj, name: string, extendedFrom?: string[]): W
     hostCheck: bool(preflight, "host_check", `${name}.preflight`, WORKFLOW_DEFAULTS.preflight.hostCheck),
     maxLoad: maxLoadLimit(preflight, `${name}.preflight`),
     memoryStallPct: stallLimit(preflight, `${name}.preflight`),
-    minFreeGb: diskLimit(preflight, `${name}.preflight`),
+    minFreeGb: gibFloor(preflight, "min_free_gb", `${name}.preflight`, WORKFLOW_DEFAULTS.preflight.minFreeGb),
+    minAvailableGb: gibFloor(preflight, "min_available_gb", `${name}.preflight`, WORKFLOW_DEFAULTS.preflight.minAvailableGb),
     queue: parseHostQueue(preflight, `${name}.preflight`),
     limitProbe: oneOf(limits, "probe", `${name}.limits`, ["cam", "none"], WORKFLOW_DEFAULTS.limits.probe),
     fallback: parseFallback(limits, harnesses, name),
@@ -250,7 +254,6 @@ function requiredCommand(obj: Obj, where: string): string | string[] {
 }
 
 const DEFAULT_MEMORY_STALL_PCT = WORKFLOW_DEFAULTS.preflight.memoryStallPct;
-const DEFAULT_MIN_FREE_GB = WORKFLOW_DEFAULTS.preflight.minFreeGb;
 
 /** `preflight.max_load`: 1-minute load ceiling; null uses CPU core count, 0 disables load check while keeping memory/disk checks active. */
 function maxLoadLimit(preflight: Obj, where: string): number | null {
@@ -287,10 +290,10 @@ function stallLimit(preflight: Obj, where: string): number {
   return pct >= 0 && pct <= 100 ? pct : fail(`${where}.memory_stall_pct`, "a number from 0 to 100", pct);
 }
 
-/** `preflight.min_free_gb`: minimum free disk space in GiB before starting a session; 0 disables the check. */
-function diskLimit(preflight: Obj, where: string): number {
-  const gb = number(preflight, "min_free_gb", where, DEFAULT_MIN_FREE_GB);
-  return gb >= 0 ? gb : fail(`${where}.min_free_gb`, "a number 0 or above", gb);
+/** `preflight.min_free_gb` (disk) and `min_available_gb` (memory): a floor in GiB before starting a session; 0 disables the check. */
+function gibFloor(preflight: Obj, key: string, where: string, fallback: number): number {
+  const gb = number(preflight, key, where, fallback);
+  return gb >= 0 ? gb : fail(`${where}.${key}`, "a number 0 or above", gb);
 }
 
 function positiveSeconds(obj: Obj, where: string): number {
@@ -560,7 +563,7 @@ function mergeWorkflowObjects(base: Obj, child: Obj, baseName: string, childName
   return merged;
 }
 
-async function readMergedRawWorkflow(filePath: string, trail: Set<string>): Promise<{ raw: Obj; extendedFrom: string[] }> {
+async function readMergedRawWorkflow(filePath: string, trail: Set<string>): Promise<MergedWorkflow> {
   const abs = resolve(filePath);
   if (trail.has(abs)) {
     throw new Error(`${filePath}: extends cycle detected (${[...trail, abs].join(" -> ")})`);
@@ -578,7 +581,7 @@ async function readMergedRawWorkflow(filePath: string, trail: Set<string>): Prom
   const extendedFrom: string[] = [];
   for (const ref of bases) {
     const basePath = resolveRefPath(ref, abs);
-    let base: { raw: Obj; extendedFrom: string[] };
+    let base: MergedWorkflow;
     try {
       base = await readMergedRawWorkflow(basePath, new Set(trail));
     } catch (error) {
@@ -600,29 +603,50 @@ async function readMergedRawWorkflow(filePath: string, trail: Set<string>): Prom
   };
 }
 
-/** Reads the file at `path`, resolving any `extends:` bases and loading `rules_files:` into `rules`. */
-export async function loadWorkflow(path: string, required: boolean): Promise<Workflow> {
+type MergedWorkflow = { raw: Obj; extendedFrom: string[] };
+
+/** The repository's own file with its bases; without one, the defaults, unless the caller needs the file. */
+async function readRepoWorkflow(path: string, required: boolean): Promise<MergedWorkflow> {
   try {
-    const { raw: merged, extendedFrom } = await readMergedRawWorkflow(path, new Set());
-    const workflow = parseWorkflowObject(merged, path, extendedFrom);
-    if (workflow.rulesFiles.length > 0) {
-      const loaded: string[] = [];
-      for (const file of workflow.rulesFiles) {
-        const resolved = resolveRefPath(file, path);
-        try {
-          const content = (await readFile(resolved, "utf8")).trim();
-          if (content !== "") loaded.push(content);
-        } catch (error) {
-          throw new Error(`${path}.rules_files: cannot read ${JSON.stringify(file)}: ${messageOf(error)}`);
-        }
-      }
-      workflow.rules = [...loaded, ...workflow.rules];
-    }
-    return workflow;
+    return await readMergedRawWorkflow(path, new Set());
   } catch (error) {
-    const missing = (error as NodeJS.ErrnoException).code === "ENOENT" && !(error instanceof Error && error.message.includes(".rules_files:"));
-    if (missing && !required) return parseWorkflow(`version: ${WORKFLOW_SCHEMA_VERSION}\n`, path);
-    if (missing) throw new WorkflowMissingError(`workflow file ${path} does not exist; \`autopilot init\` writes a starter one`);
-    throw error;
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    if (required) throw new WorkflowMissingError(`workflow file ${path} does not exist; \`autopilot init\` writes a starter one`);
+    return { raw: { version: WORKFLOW_SCHEMA_VERSION }, extendedFrom: [] };
   }
+}
+
+/** Puts the host policy underneath `repo`. A host rule the repository already states word for word is said once. */
+async function withHostPolicy(repo: MergedWorkflow, path: string): Promise<MergedWorkflow> {
+  const hostPath = hostPolicyPath();
+  const host = await readHostPolicy(hostPath);
+  if (host === null) return repo;
+  parseWorkflowObject(host, hostPath); // so that a bad value names the host file, not the repository's
+  const repoRules = new Set(asLineList(repo.raw["rules"]));
+  const rules = asLineList(host["rules"]).filter((rule) => !repoRules.has(rule));
+  return {
+    raw: mergeWorkflowObjects({ ...host, rules }, repo.raw, hostPath, path),
+    extendedFrom: [hostPath, ...repo.extendedFrom],
+  };
+}
+
+/** Reads the file at `path` over its `extends:` bases and the host policy, loading `rules_files:` into `rules`. */
+export async function loadWorkflow(path: string, required: boolean): Promise<Workflow> {
+  const { raw, extendedFrom } = await withHostPolicy(await readRepoWorkflow(path, required), path);
+  const workflow = parseWorkflowObject(raw, path, extendedFrom);
+  workflow.rules = [...(await readRulesFiles(workflow.rulesFiles, path)), ...workflow.rules];
+  return workflow;
+}
+
+async function readRulesFiles(files: string[], path: string): Promise<string[]> {
+  const loaded: string[] = [];
+  for (const file of files) {
+    try {
+      const content = (await readFile(resolveRefPath(file, path), "utf8")).trim();
+      if (content !== "") loaded.push(content);
+    } catch (error) {
+      throw new Error(`${path}.rules_files: cannot read ${JSON.stringify(file)}: ${messageOf(error)}`);
+    }
+  }
+  return loaded;
 }

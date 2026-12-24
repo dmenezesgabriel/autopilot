@@ -47,7 +47,7 @@ describe("autopilot validate: what it says of a file and of the next session", (
 
     assert.match(said, /extends: base\.yaml/);
     assert.match(said, /env: BASE_KEY/);
-    assert.match(said, /preflight: host_check on \(memory stall 5%, min free 1 GiB\), 0 leftover, 0 wrappers, 0 reap_ignore; limit probe none/);
+    assert.match(said, /preflight: host_check on \(memory stall 5%, min free 1 GiB, min available memory 1 GiB\), 0 leftover, 0 wrappers, 0 reap_ignore; limit probe none/);
     assert.match(said, /finish: none \(max retries 2\); session guards: none/);
     assert.match(said, /answers: on_timeout default/);
   });
