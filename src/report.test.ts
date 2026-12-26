@@ -174,9 +174,9 @@ describe("buildReport", () => {
     const report = await buildReport({
       events: JOURNAL,
       headNow: "zzz",
-      commitsBetween: async (from, to) => {
-        counted.push(`${from}..${to}`);
-        return from === "aaa" ? 3 : 0;
+      countCommits: async (ranges) => {
+        counted.push(...ranges.map(({ from, to }) => `${from}..${to}`));
+        return ranges.map(({ from }) => (from === "aaa" ? 3 : 0));
       },
       transcripts: new Map([
         ["s1", transcript("s1", { costUsd: 1.5 })],
@@ -196,7 +196,7 @@ describe("buildReport", () => {
     const report = await buildReport({
       events: JOURNAL,
       headNow: "zzz",
-      commitsBetween: async (from) => (from === "aaa" ? 3 : 0),
+      countCommits: async (ranges) => ranges.map(({ from }) => (from === "aaa" ? 3 : 0)),
       transcripts: new Map([["s1", transcript("s1", { costUsd: 1.5 })]]),
     });
 
@@ -206,6 +206,18 @@ describe("buildReport", () => {
     assert.match(text, /restarts after a run that did not end by a stop, a signal or an empty backlog: 1 of 1/);
     assert.match(text, /limit waits: 0/);
     assert.doesNotMatch(text, /switched past a limit/);
+  });
+
+  it("reports an iteration whose commits git no longer has as unknown, and still reports the rest", async () => {
+    const report = await buildReport({
+      events: JOURNAL,
+      headNow: "zzz",
+      countCommits: async (ranges) => ranges.map(({ from }) => (from === "aaa" ? null : 2)),
+      transcripts: new Map(),
+    });
+
+    assert.deepEqual(report.rows.map((row) => row.commits), [null, 2, 2]);
+    assert.match(formatReport(report), /iterations whose commits git no longer has, left out of the counts: 1/);
   });
 
   it("prints switched past a limit on its own line only when switches occurred", async () => {
@@ -221,7 +233,7 @@ describe("buildReport", () => {
     const report = await buildReport({
       events,
       headNow: "zzz",
-      commitsBetween: async () => 0,
+      countCommits: async (ranges) => ranges.map(() => 0),
       transcripts: new Map(),
     });
 
@@ -294,7 +306,7 @@ describe("buildReport", () => {
       })],
     ]);
 
-    const report = await buildReport({ events, headNow: "e", commitsBetween: async () => 1, transcripts });
+    const report = await buildReport({ events, headNow: "e", countCommits: async (ranges) => ranges.map(() => 1), transcripts });
     const text = formatReport(report);
 
     assert.equal(report.usage.sessionsWithSkill, 2);
@@ -325,7 +337,7 @@ describe("buildReport", () => {
     const report = await buildReport({
       events: JOURNAL,
       headNow: "zzz",
-      commitsBetween: async () => 0,
+      countCommits: async (ranges) => ranges.map(() => 0),
       transcripts: new Map(),
     });
 
