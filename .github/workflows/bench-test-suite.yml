@@ -38,7 +38,7 @@ jobs:
             --b-dir "$GITHUB_WORKSPACE" --b-label new
 
   variants:
-    name: New variants: ${{ matrix.name }}
+    name: "New variants: ${{ matrix.name }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
