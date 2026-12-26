@@ -328,7 +328,7 @@ async function report({ context, repoRoot, argv }: CtlInvocation): Promise<strin
   const built = await buildReport({
     events: scopedEvents,
     headNow: await git.head(),
-    commitsBetween: (from, to) => git.countCommits(from, to),
+    countCommits: (ranges) => git.countCommits(ranges),
     transcripts: await readTranscripts(context.runDir.path),
   });
   if (json) return JSON.stringify({ ...built, alerts: analytics.alerts }, null, 2);

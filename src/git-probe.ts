@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { countCommitsIn, type CommitRange } from "./commit-graph.ts";
 import type { GitProbe } from "./iteration.ts";
 
 const run = promisify(execFile);
@@ -62,15 +63,18 @@ export class GitCli implements GitProbe {
     return stdout.trim() === "";
   }
 
-  /** How many commits `to` has that `from` does not: what an iteration shipped, by the heads the journal recorded. */
-  async countCommits(from: string, to: string): Promise<number> {
-    if (from === to) return 0;
-    const { stdout } = await run(
-      "git",
-      ["rev-list", "--count", "--no-merges", `${from}..${to}`],
-      { cwd: this.repoRoot, env: gitEnv() },
-    );
-    return Number(stdout.trim());
+  /**
+   * How many commits each range's `to` has that its `from` does not: what an iteration shipped, by the heads the
+   * journal recorded. Null when git no longer has one of them, such as after a history rewrite. One git process
+   * answers every range: one per range started 416 at once for a report over one repository (2026-12-26).
+   */
+  async countCommits(ranges: readonly CommitRange[]): Promise<Array<number | null>> {
+    const heads = new Set(ranges.filter(({ from, to }) => from !== to).flatMap(({ from, to }) => [from, to]));
+    if (heads.size === 0) return ranges.map(() => 0);
+    const pending = run("git", ["rev-list", "--topo-order", "--parents", "--ignore-missing", "--stdin"], { cwd: this.repoRoot, env: gitEnv(), maxBuffer: 256 * 1024 * 1024 });
+    pending.child.stdin?.end([...heads].join("\n"));
+    const { stdout } = await pending;
+    return countCommitsIn(stdout, ranges);
   }
 
   /** Non-merge commit short hashes and subjects that `to` has and `from` does not, newest first. */

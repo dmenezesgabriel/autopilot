@@ -1,3 +1,4 @@
+import type { CommitRange } from "./commit-graph.ts";
 import type { LoopEvent } from "./event-registry.ts";
 import {
   iterationsOf,
@@ -15,12 +16,14 @@ import type { TranscriptStats } from "./transcript-stats.ts";
 export type ReportInput = {
   events: LoopEvent[];
   headNow: string;
-  commitsBetween(from: string, to: string): Promise<number>;
+  /** One count per range, in order; null when git no longer has the range's commits. */
+  countCommits(ranges: CommitRange[]): Promise<Array<number | null>>;
   transcripts: Map<string, TranscriptStats>;
 };
 
 export type ReportRow = IterationRecord & {
-  commits: number;
+  /** Null when git no longer has the heads the journal recorded. */
+  commits: number | null;
   costUsd: number | null;
   llmCalls: number;
   compactions: number;
@@ -41,7 +44,9 @@ export type Report = {
  */
 export async function buildReport(input: ReportInput): Promise<Report> {
   const records = iterationsOf(input.events, input.headNow);
-  const rows = await Promise.all(records.map((record) => joinRow(record, input)));
+  // An iteration with no recorded end shipped nothing: its range is empty.
+  const counts = await input.countCommits(records.map((record) => ({ from: record.headStart, to: record.headEnd ?? record.headStart })));
+  const rows = records.map((record, index) => joinRow(record, counts[index] ?? null, input.transcripts));
   return {
     rows,
     restarts: restartsOf(input.events),
@@ -52,9 +57,8 @@ export async function buildReport(input: ReportInput): Promise<Report> {
   };
 }
 
-async function joinRow(record: IterationRecord, input: ReportInput): Promise<ReportRow> {
-  const stats = record.sessionId === null ? undefined : input.transcripts.get(record.sessionId);
-  const commits = record.headEnd === null ? 0 : await input.commitsBetween(record.headStart, record.headEnd);
+function joinRow(record: IterationRecord, commits: number | null, transcripts: ReportInput["transcripts"]): ReportRow {
+  const stats = record.sessionId === null ? undefined : transcripts.get(record.sessionId);
   return {
     ...record,
     agent: record.agent ?? stats?.agent ?? null,
@@ -86,7 +90,7 @@ const perCommit = (value: number, commits: number): string =>
   commits === 0 ? "-" : (value / commits).toFixed(commits >= 10 ? 0 : 1);
 
 function groupLine(group: Group): string {
-  const commits = sum(group.rows, (row) => row.commits);
+  const commits = sum(group.rows, (row) => row.commits ?? 0);
   const wallMin = sum(group.rows, (row) => row.endMs - row.startMs) / 60_000;
   const cost = sum(group.rows, (row) => row.costUsd ?? 0);
   const calls = sum(group.rows, (row) => row.llmCalls);
@@ -105,6 +109,11 @@ function groupLine(group: Group): string {
 }
 
 const HEADER = "agent    outcome      iters  commits   hours  min/commit    cost $  calls/commit  compactions";
+
+function uncountedLines(rows: ReportRow[]): string[] {
+  const uncounted = rows.filter((row) => row.commits === null).length;
+  return uncounted === 0 ? [] : [`iterations whose commits git no longer has, left out of the counts: ${uncounted}`];
+}
 
 /** Ways a run ends that its operator chose or the service manager caused; a halt or a death is not one. */
 const CHOSEN_ENDS: ReadonlySet<Restart["after"]> = new Set(["stopped", "signalled", "exhausted"]);
@@ -136,6 +145,7 @@ export function formatReport(report: Report): string {
   const lines = [
     HEADER,
     ...groupsOf(report.rows).map(groupLine),
+    ...uncountedLines(report.rows),
     "",
     ...restartLines(report.restarts),
     "",

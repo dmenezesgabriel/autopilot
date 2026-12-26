@@ -37,6 +37,40 @@ class ScratchRepo {
   }
 }
 
+describe("GitCli.countCommits", () => {
+  let repo: ScratchRepo;
+  before(async () => {
+    repo = await ScratchRepo.create();
+  });
+  after(async () => rm(repo.dir, { recursive: true, force: true }));
+
+  it("answers every range as `git rev-list --count --no-merges` does, across a merge", async () => {
+    const root = await repo.git("rev-parse", "HEAD");
+    const main = await repo.commit("on main");
+    await repo.git("checkout", "-q", "-b", "side", root);
+    const side = await repo.commit("on side");
+    await repo.git("merge", "-q", "--no-ff", "-m", "merge", main);
+    const merged = await repo.commit("after the merge");
+    const ranges = [[root, merged], [main, merged], [side, merged], [merged, root], [side, main]].map(([from = "", to = ""]) => ({ from, to }));
+
+    const expected = await Promise.all(ranges.map(async ({ from, to }) => Number(await repo.git("rev-list", "--count", "--no-merges", `${from}..${to}`))));
+
+    assert.deepEqual(expected, [3, 2, 2, 0, 1]);
+    assert.deepEqual(await new GitCli(repo.dir).countCommits(ranges), expected);
+  });
+
+  it("is null for a range git no longer has, and still counts the others", async () => {
+    const from = await repo.git("rev-parse", "HEAD");
+    const to = await repo.commit("ship");
+
+    assert.deepEqual(await new GitCli(repo.dir).countCommits([{ from: "0".repeat(39) + "1", to }, { from, to }, { from, to: from }]), [null, 1, 0]);
+  });
+
+  it("asks git nothing when every range is empty", async () => {
+    assert.deepEqual(await new GitCli("/nonexistent").countCommits([{ from: "a", to: "a" }]), [0]);
+  });
+});
+
 describe("GitCli.trailerValues", () => {
   let repo: ScratchRepo;
   before(async () => {
