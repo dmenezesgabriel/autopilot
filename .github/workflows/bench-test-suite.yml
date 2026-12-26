@@ -1,0 +1,99 @@
+name: Benchmark test suite
+
+on:
+  push:
+    branches: [perf/test-suite-cost]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-test-suite-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fast-clock:
+    name: Old vs new full suite (Node 24)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Check out old setup (dcbc01d)
+        run: |
+          git worktree add "$RUNNER_TEMP/old" dcbc01d
+          cd "$RUNNER_TEMP/old"
+          npm ci
+      - name: Alternate old and new full suites, three each
+        run: |
+          node bench/compare.mjs --name fast-clock --n 3 \
+            --a-dir "$RUNNER_TEMP/old" --a-label old \
+            --b-dir "$GITHUB_WORKSPACE" --b-label new
+
+  variants:
+    name: New variants: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: compile-cache
+            b_env: NODE_COMPILE_CACHE=node_modules/.cache/bench-compile-cache
+            b_clear: node_modules/.cache/bench-compile-cache
+            b_flags: ""
+          - name: isolation-none
+            b_env: ""
+            b_clear: ""
+            b_flags: --test-isolation=none
+          - name: isolation-none-serial
+            b_env: ""
+            b_clear: ""
+            b_flags: --test-isolation=none --test-concurrency=1
+          - name: compile-cache-isolation-none
+            b_env: NODE_COMPILE_CACHE=node_modules/.cache/bench-compile-cache
+            b_clear: node_modules/.cache/bench-compile-cache
+            b_flags: --test-isolation=none
+          - name: concurrency-8
+            b_env: ""
+            b_clear: ""
+            b_flags: --test-concurrency=8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Alternate default and variant full suites, three each
+        run: |
+          node bench/compare.mjs --name "${{ matrix.name }}" --n 3 \
+            --a-dir "$GITHUB_WORKSPACE" --a-label default \
+            --b-dir "$GITHUB_WORKSPACE" --b-label "${{ matrix.name }}" \
+            --b-flags "${{ matrix.b_flags }}" \
+            --b-env "${{ matrix.b_env }}" \
+            --b-clear "${{ matrix.b_clear }}"
+
+  cli-cost:
+    name: CLI startup cost
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node bench/cli-cost.mjs "$GITHUB_WORKSPACE"
