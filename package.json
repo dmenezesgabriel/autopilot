@@ -7,7 +7,7 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "test": "XDG_CONFIG_HOME=/nonexistent NODE_COMPILE_CACHE=node_modules/.cache/node-compile-cache node --experimental-transform-types --no-warnings --test \"src/**/*.test.ts\"",
+    "test": "XDG_CONFIG_HOME=/nonexistent NODE_COMPILE_CACHE=node_modules/.cache/node-compile-cache node --experimental-transform-types --no-warnings --test --test-concurrency=8 \"src/**/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.json",
     "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
     "autopilot": "node --experimental-transform-types --no-warnings src/cli.ts"

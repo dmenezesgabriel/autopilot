@@ -12,10 +12,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  fast-clock:
-    name: Old vs new full suite (Node 24)
+  final:
+    name: "Old vs new full suite (Node ${{ matrix.node }})"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +27,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
       - name: Check out old setup (dcbc01d)
@@ -33,54 +37,10 @@ jobs:
           npm ci
       - name: Alternate old and new full suites, three each
         run: |
-          node bench/compare.mjs --name fast-clock --n 3 \
+          node bench/compare.mjs --name "final-node${{ matrix.node }}" --n 3 \
             --a-dir "$RUNNER_TEMP/old" --a-label old \
             --b-dir "$GITHUB_WORKSPACE" --b-label new \
             --b-clear node_modules/.cache/node-compile-cache
-
-  variants:
-    name: "New variants: ${{ matrix.name }}"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: cc-concurrency-4
-            b_env: NODE_COMPILE_CACHE=node_modules/.cache/bench-compile-cache
-            b_clear: node_modules/.cache/bench-compile-cache
-            b_flags: --test-concurrency=4
-          - name: cc-concurrency-8
-            b_env: NODE_COMPILE_CACHE=node_modules/.cache/bench-compile-cache
-            b_clear: node_modules/.cache/bench-compile-cache
-            b_flags: --test-concurrency=8
-          - name: iso-cc-concurrency-4
-            b_env: NODE_COMPILE_CACHE=node_modules/.cache/bench-compile-cache
-            b_clear: node_modules/.cache/bench-compile-cache
-            b_flags: --test-isolation=none --test-concurrency=4
-          - name: iso-cc-concurrency-8
-            b_env: NODE_COMPILE_CACHE=node_modules/.cache/bench-compile-cache
-            b_clear: node_modules/.cache/bench-compile-cache
-            b_flags: --test-isolation=none --test-concurrency=8
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - name: Alternate default and variant full suites, three each
-        run: |
-          node bench/compare.mjs --name "${{ matrix.name }}" --n 3 \
-            --a-dir "$GITHUB_WORKSPACE" --a-label default \
-            --a-clear node_modules/.cache/node-compile-cache \
-            --b-dir "$GITHUB_WORKSPACE" --b-label "${{ matrix.name }}" \
-            --b-direct true \
-            --b-flags "${{ matrix.b_flags }}" \
-            --b-env "${{ matrix.b_env }}" \
-            --b-clear "${{ matrix.b_clear }}"
 
   planted:
     name: "Planted bug: ${{ matrix.bug }}"
@@ -147,7 +107,7 @@ jobs:
             --new-dir "$GITHUB_WORKSPACE"
 
   cli-cost:
-    name: CLI startup cost
+    name: CLI startup and git setup cost
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -160,3 +120,4 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node bench/cli-cost.mjs "$GITHUB_WORKSPACE"
+      - run: node bench/git-cost.mjs "$GITHUB_WORKSPACE"

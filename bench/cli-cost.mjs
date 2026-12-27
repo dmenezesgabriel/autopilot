@@ -1,7 +1,7 @@
 // Compares the CPU and wall cost of starting the CLI from TypeScript source against Node's compile cache
 // and against JavaScript precompiled into node_modules/.cache (never dist/). Prints JSON records.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseTime } from "./measure.mjs";
@@ -39,6 +39,8 @@ function runTimed(label, command, env, runs) {
 }
 
 rmSync(buildDir, { recursive: true, force: true });
+mkdirSync(buildDir, { recursive: true });
+writeFileSync(join(buildDir, "package.json"), JSON.stringify({ type: "module" }));
 const build = spawnSync(
   "/usr/bin/time",
   ["-v", "-o", join(root, "node_modules", ".cache", "bench-tsc-time.txt"), join(root, "node_modules", ".bin", "tsc"), "-p", "tsconfig.build.json", "--outDir", buildDir],
