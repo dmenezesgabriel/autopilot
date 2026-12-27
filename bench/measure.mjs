@@ -66,13 +66,20 @@ export function parseTime(text) {
   };
 }
 
-export function measureOnce({ label, dir, flags = "", env = {}, clear = [], commit = "" }) {
+export function measureOnce({ label, dir, flags = "", env = {}, clear = [], commit = "", direct = false }) {
   for (const path of clear) rmSync(path, { recursive: true, force: true });
   const timeFile = join(mkdtempSync(join(tmpdir(), "bench-time-")), "time.txt");
   const opts = flags.trim() === "" ? "--test-reporter=tap" : `${flags} --test-reporter=tap`;
-  const childEnv = { ...process.env, XDG_CONFIG_HOME: "/nonexistent", ...env, NODE_OPTIONS: opts };
+  const childEnv = { ...process.env, XDG_CONFIG_HOME: "/nonexistent", ...env };
+  let command = ["npm", "test"];
+  if (direct) {
+    const flagList = flags.trim() === "" ? [] : flags.trim().split(/\s+/);
+    command = [process.execPath, "--experimental-transform-types", "--no-warnings", "--test", ...flagList, "--test-reporter=tap", "src/**/*.test.ts"];
+  } else {
+    childEnv.NODE_OPTIONS = opts;
+  }
   const started = Date.now();
-  const result = spawnSync("/usr/bin/time", ["-v", "-o", timeFile, "npm", "test"], {
+  const result = spawnSync("/usr/bin/time", ["-v", "-o", timeFile, ...command], {
     cwd: dir,
     env: childEnv,
     encoding: "utf8",

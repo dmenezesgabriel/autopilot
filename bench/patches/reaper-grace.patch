@@ -1,0 +1,11 @@
+--- a/src/session-reaper.ts
++++ b/src/session-reaper.ts
+@@ -72,7 +72,7 @@
+  * await reapSession(mark, { processes: new ProcfsSessionProcesses(), clock: systemClock, timing: REAP_TIMING, emit });
+  */
+ export async function reapSession(prefix: string, deps: ReapDeps): Promise<void> {
+-  const left = await outlasting(prefix, deps, deps.timing.graceMs);
++  const left = await outlasting(prefix, deps, 0);
+   if (left.length === 0) return;
+   for (const leftover of left) deps.processes.signal(leftover.pid, "SIGTERM");
+   const stubborn = await outlasting(prefix, deps, deps.timing.termMs);

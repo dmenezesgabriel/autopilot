@@ -1,0 +1,11 @@
+--- a/src/orders.ts
++++ b/src/orders.ts
+@@ -54,7 +54,7 @@
+ 
+   /** Closes an order with what shows it done; the first close stands and a later one changes nothing. */
+   async close(id: number, how: { result: string; by: string }, now: Date): Promise<CloseOutcome> {
+-    if (!(await this.numbers(OPEN_FILE)).includes(id)) return "unknown";
++    if (!(await this.numbers(OPEN_FILE)).includes(id)) return "closed";
+     const closure: OrderClosure = { id, ...how, closedAt: now.toISOString() };
+     const written = await createOnly(join(this.dir, `${id}.closed.json`), JSON.stringify(closure));
+     return written ? "closed" : "already closed";

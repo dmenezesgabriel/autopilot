@@ -1,0 +1,11 @@
+--- a/src/rotation.ts
++++ b/src/rotation.ts
+@@ -51,7 +51,7 @@
+ 
+ /** Exponential backoff for consecutive reset-less limits: 1x, 2x, 4x, 8x, capped at 16x. */
+ export function backoffMs(baseMs: number, strikes: number): number {
+-  return baseMs * Math.min(MAX_BACKOFF_MULTIPLIER, 2 ** Math.max(0, strikes - 1));
++  return baseMs * 2 ** Math.max(0, strikes - 1);
+ }
+ 
+ /** When a limited choice may be tried again: its own reset time, else `retryAfterMs` from now. */

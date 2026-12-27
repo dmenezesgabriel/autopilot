@@ -1,0 +1,11 @@
+--- a/src/run.ts
++++ b/src/run.ts
+@@ -144,7 +144,7 @@
+     readHost: () => readHostReadings(context.runDir.path),
+     readProcs: readProcEntries,
+     stopRequested: () => context.runDir.stopRequested(),
+-    readPause: () => context.runDir.readPause(),
++    readPause: () => Promise.resolve(null),
+     clock: systemClock,
+     emit: context.emit,
+     recheckMs: MINUTE,

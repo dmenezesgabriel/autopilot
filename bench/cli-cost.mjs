@@ -1,14 +1,16 @@
 // Compares the CPU and wall cost of starting the CLI from TypeScript source against Node's compile cache
 // and against JavaScript precompiled into node_modules/.cache (never dist/). Prints JSON records.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseTime } from "./measure.mjs";
 
 const root = resolve(process.argv[2] ?? ".");
-const buildDir = join(root, "node_modules", ".cache", "bench-cli-build");
-const cacheDir = join(root, "node_modules", ".cache", "bench-compile-cache");
+const cacheRoot = join(root, "node_modules", ".cache");
+const buildDir = join(cacheRoot, "bench-cli-build");
+const cacheDir = join(cacheRoot, "bench-compile-cache");
+mkdirSync(cacheRoot, { recursive: true });
 
 function runTimed(label, command, env, runs) {
   const dir = mkdtempSync(join(tmpdir(), "bench-cli-"));

@@ -37,6 +37,7 @@ const a = {
   flags: args.get("a-flags") ?? "",
   env: envOf(resolve(args.get("a-dir")), args.getAll("a-env")),
   clear: clearOf(resolve(args.get("a-dir")), args.getAll("a-clear")),
+  direct: args.get("a-direct") === "true",
 };
 const b = {
   label: args.get("b-label") ?? "b",
@@ -44,6 +45,7 @@ const b = {
   flags: args.get("b-flags") ?? "",
   env: envOf(resolve(args.get("b-dir")), args.getAll("b-env")),
   clear: clearOf(resolve(args.get("b-dir")), args.getAll("b-clear")),
+  direct: args.get("b-direct") === "true",
 };
 const name = args.get("name") ?? "compare";
 
@@ -56,6 +58,7 @@ for (let round = 1; round <= n; round += 1) {
       env: side.env,
       clear: side.clear,
       commit: headOf(side.dir),
+      direct: side.direct,
     });
     console.log(`BENCH_JSON ${JSON.stringify({ name, round, ...record })}`);
   }

@@ -1,0 +1,11 @@
+--- a/src/rate-limit.ts
++++ b/src/rate-limit.ts
+@@ -21,7 +21,7 @@
+   limitType: string | null;
+ };
+ 
+-const WEEKLY_TYPE = /^seven_day/;
++const WEEKLY_TYPE = /^never_matches/;
+ 
+ /**
+  * Classifies a `rate_limit` reading. Only `rejected` stops the work; `allowed`
