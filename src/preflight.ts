@@ -16,6 +16,10 @@ export type HostReadings = {
   freeBytes?: number | null;
   /** Bytes available on the system temp directory (`/tmp`, often RAM tmpfs); null when unreadable. */
   tmpFreeBytes?: number | null;
+  /** Whether that temp directory is a tmpfs, whose files occupy RAM and whose free space is not disk. */
+  tmpInMemory?: boolean;
+  /** Memory a new process can use without swapping (Linux's `MemAvailable`); null where the kernel does not report it. */
+  availableMemoryBytes?: number | null;
 };
 export type ProcEntry = { pid: number; cwd: string; cmdline: string };
 
@@ -31,6 +35,8 @@ export type LeftoverPolicy = { rules: LeftoverRule[]; wrappers: WrapperRule[] };
 type Blocker = { kind: string; reason: string };
 
 const GIB = 1024 ** 3;
+/** `f_type` of a tmpfs, from linux/magic.h. */
+const TMPFS_MAGIC = 0x01021994;
 
 /**
  * Wait while load exceeds the cores, tasks stall for memory more than the limit allows, or free disk space
@@ -72,11 +78,25 @@ function hostBusyBlocker(
     if (tmpFreeGb < minFreeGb) {
       return {
         kind: "host_tmp_disk",
-        reason: `only ${tmpFreeGb.toFixed(2)} GiB free on /tmp (limit ${minFreeGb} GiB)`,
+        reason: `only ${tmpFreeGb.toFixed(2)} GiB free on /tmp${readings.tmpInMemory ? ", which is RAM" : ""} (limit ${minFreeGb} GiB)`,
       };
     }
   }
   return null;
+}
+
+/**
+ * Wait while too little memory is left for a session and what it starts. Stall alone sees the shortage only
+ * once tasks already wait on it. Swap use is no signal: a full swap can hold pages nobody needs.
+ */
+function lowMemoryBlocker(readings: HostReadings, minAvailableGb: number): Blocker | null {
+  if (readings.availableMemoryBytes === undefined || readings.availableMemoryBytes === null) return null;
+  const availableGb = readings.availableMemoryBytes / GIB;
+  if (availableGb >= minAvailableGb) return null;
+  return {
+    kind: "host_memory_available",
+    reason: `only ${availableGb.toFixed(2)} GiB of memory available (limit ${minAvailableGb} GiB)`,
+  };
 }
 
 function loadExceeded(readings: HostReadings, maxLoad: number | null): boolean {
@@ -120,24 +140,40 @@ function isLeftover(cmdline: string, policy: LeftoverPolicy): boolean {
 
 /**
  * The 1-minute load comes from `os.loadavg()`, which every Unix has. Memory stall is Linux's pressure
- * file, and a kernel without it (PSI off, some containers) or another OS reads as no stall: a host the
- * loop cannot read must not stop it, and `preflight.host_check: false` turns the whole check off.
+ * file and available memory its meminfo; a kernel without them (PSI off, some containers) or another OS
+ * reads as no stall and unknown memory: a host the loop cannot read must not stop it, and
+ * `preflight.host_check: false` turns the whole check off.
  */
 export async function readHostReadings(diskPath: string = process.cwd()): Promise<HostReadings> {
-  const [pressure, fs, tmpFs] = await Promise.all([
+  const [pressure, meminfo, fs, tmpFs] = await Promise.all([
     readFile("/proc/pressure/memory", "utf8").catch(() => null),
+    readFile("/proc/meminfo", "utf8").catch(() => null),
     statfs(diskPath).catch(() => null),
     statfs(tmpdir()).catch(() => null),
   ]);
   const freeBytes = fs === null ? null : fs.bavail * fs.bsize;
   const tmpFreeBytes = tmpFs === null ? null : tmpFs.bavail * tmpFs.bsize;
-  return { load1: loadavg()[0] ?? 0, cores: cpus().length, memoryStallAvg60: memoryStallOf(pressure), freeBytes, tmpFreeBytes };
+  return {
+    load1: loadavg()[0] ?? 0,
+    cores: cpus().length,
+    memoryStallAvg60: memoryStallOf(pressure),
+    freeBytes,
+    tmpFreeBytes,
+    tmpInMemory: tmpFs?.type === TMPFS_MAGIC,
+    availableMemoryBytes: availableMemoryOf(meminfo),
+  };
 }
 
 /** The `some avg60` figure of a pressure file's text; null (no such file) and unreadable text are 0. */
 export function memoryStallOf(pressure: string | null): number {
   const stall = /some avg10=\S+ avg60=([\d.]+)/.exec(pressure ?? "");
   return Number(stall?.[1] ?? 0);
+}
+
+/** `MemAvailable` of a meminfo file's text in bytes; null when there is no such file or line. */
+export function availableMemoryOf(meminfo: string | null): number | null {
+  const available = /^MemAvailable:\s+(\d+) kB$/m.exec(meminfo ?? "");
+  return available === null ? null : Number(available[1]) * 1024;
 }
 
 /**
@@ -176,6 +212,8 @@ export type PreflightDeps = {
   memoryStallPct: number;
   /** Minimum free disk space in GiB before starting a session; 0 disables the disk check. */
   minFreeGb?: number;
+  /** Minimum available memory in GiB before starting a session; 0 disables the memory floor. */
+  minAvailableGb?: number;
   /** Optional host-wide priority queue & slot cap (`preflight.queue`). */
   hostQueue?: HostAdmissionQueue | null;
   readHost(): Promise<HostReadings>;
@@ -315,7 +353,8 @@ async function blockingReason(
   const busy =
     readings === null
       ? null
-      : hostBusyBlocker(readings, deps.memoryStallPct, deps.minFreeGb ?? 0, deps.maxLoad ?? null, skipLoadCheck);
+      : lowMemoryBlocker(readings, deps.minAvailableGb ?? 0) ??
+        hostBusyBlocker(readings, deps.memoryStallPct, deps.minFreeGb ?? 0, deps.maxLoad ?? null, skipLoadCheck);
   if (busy) return busy;
   const left = leftoversIn(await deps.readProcs(), deps.repoRoot, deps.leftover);
   if (left.length === 0) return null;

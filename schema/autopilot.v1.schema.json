@@ -399,6 +399,7 @@
         "max_load": null,
         "memory_stall_pct": 5,
         "min_free_gb": 1,
+        "min_available_gb": 1,
         "wrappers": [],
         "leftover": [],
         "reap_ignore": []
@@ -431,6 +432,12 @@
           "minimum": 0,
           "default": 1,
           "description": "Minimum free GiB on run_dir volume and /tmp before starting a session (0 disables)."
+        },
+        "min_available_gb": {
+          "type": "number",
+          "minimum": 0,
+          "default": 1,
+          "description": "Minimum available memory (GiB, Linux MemAvailable) before starting a session (0 disables)."
         },
         "queue": {
           "type": "object",

@@ -79,7 +79,7 @@ async function checkDisk(context: RunContext): Promise<DoctorCheck> {
   const tmpGb = readings.tmpFreeBytes === null || readings.tmpFreeBytes === undefined ? null : readings.tmpFreeBytes / GIB;
   const spaces = [
     runGb === null ? "run_dir unreadable" : `run_dir ${runGb.toFixed(1)} GiB free`,
-    tmpGb === null ? "/tmp unreadable" : `/tmp ${tmpGb.toFixed(1)} GiB free`,
+    tmpGb === null ? "/tmp unreadable" : `/tmp ${tmpGb.toFixed(1)} GiB free${readings.tmpInMemory ? " (RAM, not disk)" : ""}`,
   ].join(", ");
   const detail = `${spaces} ${minFreeGb > 0 ? `(floor ${minFreeGb} GiB)` : "(floor disabled)"}`;
   if (minFreeGb <= 0) return { name: "disk", status: "ok", detail };

@@ -139,6 +139,7 @@ function preflightDeps(context: LoopContext): PreflightDeps {
     maxLoad: context.workflow.maxLoad,
     memoryStallPct: context.workflow.memoryStallPct,
     minFreeGb: context.workflow.minFreeGb,
+    minAvailableGb: context.workflow.minAvailableGb,
     hostQueue: context.workflow.queue === null ? null : new HostAdmissionQueue(context.workflow.queue, basename(context.repoRoot)),
     readHost: () => readHostReadings(context.runDir.path),
     readProcs: readProcEntries,

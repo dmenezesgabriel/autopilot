@@ -26,6 +26,7 @@ export const WORKFLOW_DEFAULTS = {
     maxLoad: null as number | null,
     memoryStallPct: 5,
     minFreeGb: 1,
+    minAvailableGb: 1,
     queue: {
       slots: 0,
       priority: 50,

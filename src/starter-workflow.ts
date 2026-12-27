@@ -67,6 +67,7 @@ preflight:
   max_load: ${D.preflight.maxLoad}                   # 1-min load ceiling (null: CPU cores; 0: disable load check while keeping memory/disk checks)
   memory_stall_pct: ${D.preflight.memoryStallPct}              # hold while kernel memory PSI some avg60 exceeds this % (0: any stall)
   min_free_gb: ${D.preflight.minFreeGb}                   # minimum free GiB on run_dir volume and /tmp (0: off)
+  min_available_gb: ${D.preflight.minAvailableGb}              # minimum available memory in GiB, Linux MemAvailable (0: off)
   # queue:                         # optional daemonless host-wide priority queue & slot cap across loops
   #   slots: 4                     # max concurrent autopilot sessions host-wide (0: off)
   #   priority: ${D.preflight.queue.priority}                 # lower number = higher priority (e.g. 1 ahead of 2)

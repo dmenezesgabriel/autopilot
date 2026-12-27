@@ -229,7 +229,7 @@ describe("parseWorkflow wrapper rules", () => {
   it("refuses a rule with no program, or an unknown key, naming the path", () => {
     assert.throws(() => parse("preflight: { wrappers: [{ ignore_args: [-h] }] }"), /wrappers\[0\]\.program: expected a non-empty string/);
     assert.throws(() => parse("preflight: { wrappers: [{ program: q, ignore: [] }] }"), /wrappers\[0\]: unknown key "ignore"/);
-    assert.throws(() => parse("preflight: { wrapper: true }"), /preflight: unknown key "wrapper"; expected one of leftover, wrappers, reap_ignore, host_check, max_load, memory_stall_pct, min_free_gb, queue/);
+    assert.throws(() => parse("preflight: { wrapper: true }"), /preflight: unknown key "wrapper"; expected one of leftover, wrappers, reap_ignore, host_check, max_load, memory_stall_pct, min_free_gb, min_available_gb, queue/);
   });
 
   it("reads preflight.reap_ignore patterns with optional also_match", () => {
@@ -295,6 +295,14 @@ describe("parseWorkflow backlog sources", () => {
     assert.equal(parse("preflight: { min_free_gb: 2.5 }").minFreeGb, 2.5);
     assert.throws(() => parse("preflight: { min_free_gb: -0.5 }"), /preflight\.min_free_gb: expected a number 0 or above, got -0.5/);
     assert.throws(() => parse("preflight: { min_free_gb: plenty }"), /preflight\.min_free_gb: expected a number, got "plenty"/);
+  });
+
+  it("reads preflight.min_available_gb with a default, and refuses a negative or non-numeric floor", () => {
+    assert.equal(parse("").minAvailableGb, 1);
+    assert.equal(parse("preflight: { min_available_gb: 0 }").minAvailableGb, 0);
+    assert.equal(parse("preflight: { min_available_gb: 4 }").minAvailableGb, 4);
+    assert.throws(() => parse("preflight: { min_available_gb: -1 }"), /preflight\.min_available_gb: expected a number 0 or above, got -1/);
+    assert.throws(() => parse("preflight: { min_available_gb: plenty }"), /preflight\.min_available_gb: expected a number, got "plenty"/);
   });
 });
 

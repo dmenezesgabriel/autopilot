@@ -32,6 +32,7 @@ describe("workflow schema and defaults single source of truth", () => {
     assert.equal(wf.hostCheck, WORKFLOW_DEFAULTS.preflight.hostCheck);
     assert.equal(wf.memoryStallPct, WORKFLOW_DEFAULTS.preflight.memoryStallPct);
     assert.equal(wf.minFreeGb, WORKFLOW_DEFAULTS.preflight.minFreeGb);
+    assert.equal(wf.minAvailableGb, WORKFLOW_DEFAULTS.preflight.minAvailableGb);
     assert.equal(wf.limitProbe, WORKFLOW_DEFAULTS.limits.probe);
     assert.equal(wf.finish.maxRetries, WORKFLOW_DEFAULTS.finish.maxRetries);
     assert.deepEqual(wf.finish.checks, []);
@@ -127,6 +128,7 @@ preflight:
   host_check: false
   memory_stall_pct: 12
   min_free_gb: 2
+  min_available_gb: 3.5
   wrappers:
     - program: jobq
       ignore_args: [--status]
@@ -194,6 +196,7 @@ on:
     assert.equal(reparsed.hostCheck, original.hostCheck);
     assert.equal(reparsed.memoryStallPct, original.memoryStallPct);
     assert.equal(reparsed.minFreeGb, original.minFreeGb);
+    assert.equal(reparsed.minAvailableGb, original.minAvailableGb);
     assert.deepEqual(reparsed.leftover.wrappers, original.leftover.wrappers);
     assert.equal(reparsed.leftover.rules[0]?.match.source, original.leftover.rules[0]?.match.source);
     assert.equal(reparsed.leftover.rules[0]?.alsoMatch?.source, original.leftover.rules[0]?.alsoMatch?.source);

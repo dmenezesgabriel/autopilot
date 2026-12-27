@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CLI = join(HERE, "..", "cli.ts");
+const FAST_CLOCK = join(HERE, "fast-clock.ts");
 export const FAKE_AGENT = join(HERE, "..", "..", "testdata", "fake-claude-acp.mjs");
 
 /** One session of the scripted agent, as `testdata/fake-claude-acp.mjs` documents. */
@@ -140,7 +141,7 @@ type Spawned = { child: ChildProcess; done: Promise<{ code: number | null; stder
 function spawnLoop(dir: string, stateDir: string, spec: LoopCase): Spawned {
   const child = spawn(
     process.execPath,
-    ["--experimental-transform-types", "--no-warnings", CLI, "run", "--repo", dir, ...(spec.omitAgentCommand === true ? [] : ["--agent-command", FAKE_AGENT]), ...(spec.args ?? [])],
+    ["--experimental-transform-types", "--no-warnings", "--import", FAST_CLOCK, CLI, "run", "--repo", dir, ...(spec.omitAgentCommand === true ? [] : ["--agent-command", FAKE_AGENT]), ...(spec.args ?? [])],
     { env: { ...process.env, ...spec.env, FAKE_ACP_SCENARIO: join(stateDir, "scenario.json"), FAKE_ACP_STATE: stateDir }, stdio: ["ignore", "ignore", "pipe"] },
   );
   const chunks: Buffer[] = [];
