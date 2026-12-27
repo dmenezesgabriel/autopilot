@@ -38,6 +38,7 @@ Every command takes `--repo <dir>` (default: the current directory) and finds th
 | `init`, `schema [--json]`, `validate [--resolved\|--json]`, `doctor`, `events`, `simulate` | write a starter config, inspect every key/default or JSON Schema, check or render resolved config, diagnose readiness, list events, and replay a workflow |
 | `guide` | the orchestrator's brief for this repository: commands with the path filled in, the events that wake it and what each needs, the rules, where to keep notes |
 | `ps [--all] [--json]` | fleet-wide live view of active workers across directories (PID, repo, row, harness/model/effort/mode, context window %, compactions, and active/last tool); `--all` includes stopped systemd units |
+| `worktrees [--json]`, `worktrees remove <name>...` | the linked worktrees: which are finished, the space each frees, why the rest are kept; remove them, keeping branches and refusing any that would lose work (`--unmerged`, `--discard <ignored path>`) |
 | `status`, `pending`, `watch`, `wait` | what runs and waits; the open questions as JSON; JSON lines for the events an orchestrator must act on; the next such event, one call per wake-up |
 | `answer <id>`, `reply <id>` | answer a question or reply, with `--why` |
 | `order [--for \| --after]`, `orders` | queue work for matching sessions until `Order-Done: <n>` closes it; list open and closed orders |
@@ -98,7 +99,7 @@ on:
 | `src/workflow*.ts`, `src/conditions.ts`, `src/event-registry.ts`, `src/simulate.ts` | the workflow schema, its handlers and engine, and the list of events |
 | `src/agents/claude`, `src/agents/devin`, `src/agents/opencode`, `src/agents/agy` | what differs between agents on the wire: profile, dialect, signals, limit text |
 | `src/preflight.ts`, `src/limit-probe.ts` | what holds a session back; the account probe |
-| `src/report*.ts`, `src/analytics.ts`, `src/decisions.ts`, `src/doctor.ts`, `src/ps.ts`, `src/transcript-stats.ts`, `src/watch.ts`, `src/wait.ts`, `src/guide.ts` | `report`, analytics/drift alerts, `decisions`, `doctor`, `ps`, cached transcript stats, `watch`, `wait`, `guide` |
+| `src/report*.ts`, `src/analytics.ts`, `src/decisions.ts`, `src/doctor.ts`, `src/ps.ts`, `src/transcript-stats.ts`, `src/watch.ts`, `src/wait.ts`, `src/guide.ts`, `src/worktree*.ts` | `report`, analytics/drift alerts, `decisions`, `doctor`, `ps`, cached transcript stats, `watch`, `wait`, `guide` |
 | `src/service-unit.ts`, `src/signal-journal.ts` | the systemd unit and the signal line in the journal |
 | `testdata/autopilot-frames/` | recorded ACP frames of each agent, the fixtures its signal tests read |
 

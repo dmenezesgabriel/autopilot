@@ -16,6 +16,7 @@ No tagged release has been published yet. The current `package.json` version is 
 - Declarative `on:` handlers, `finish.checks`, crash-safe `session.guards`, and optional `answers.on_timeout: wait` wait policy.
 - Host preflight admission checks (`preflight.max_load`, `memory_stall_pct`, `min_free_gb`, `min_available_gb`, and daemonless `preflight.queue`), wrapper/leftover detection, and session-owned `AUTOPILOT_SCRATCH` with compressed transcripts.
 - Orchestrator commands: `status`, `pending`, `watch`, `wait`, `answer`, `reply`, `order`, `orders`, `decisions`, `tail`, `pause`, `resume`, `steer`, `use`, `stop`, `guide`, `service print|install`.
+- `autopilot worktrees` lists linked worktrees with what each frees and why it is kept, and `worktrees remove` deletes finished ones without losing work; `status`, `doctor` and a low-disk preflight wait point to it.
 - Fleet visibility in `autopilot ps` including active workers, today's iteration commits, and next open backlog rows.
 - `autopilot report` with incremental transcript caching, commit counts read from one git process, per-model/row scorecards, rolling drift alerts, and limit-switch accounting separate from limit waits.
 - Public-repository community documentation: `LICENSE`, `NOTICE`, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, and `CHANGELOG.md`.

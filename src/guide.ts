@@ -99,6 +99,10 @@ function steps(repo: string): string[] {
     `     autopilot decisions --repo ${repo} [--query "<terms>"] [--row <id>]   search past operator answers, replies, and --why rationales before re-deciding`,
     `     autopilot report --repo ${repo} [--since 48h|7d] [--by model|row]   scored run health, per-model/row breakdown, and drift alerts`,
     `     autopilot doctor --repo ${repo}    preflight diagnostics (workflow, git, harness, disk + /tmp, gitignore, backlog, lock)`,
+    `     autopilot worktrees --repo ${repo}   the linked worktrees: which are finished, what each frees, why the rest are kept; run it when a helper`,
+    "       in its own worktree has ended, or when status or a preflight wait says the disk is low",
+    `     autopilot worktrees remove <name>... --repo ${repo}   removes them and keeps their branches; it refuses what would lose work, so read the`,
+    "       reason, and only then accept it with --unmerged (commits stay on the branch) or --discard <ignored path>",
     `     autopilot ps [--all] [--json]      live view of all active workers on this host (dir, model, effort, context, current tool)`,
   ];
 }
@@ -119,6 +123,7 @@ function rules(facts: GuideFacts): string[] {
     "Never write into the repository tree. The worker commits there and treats a stray file as earlier work.",
     `Keep your notes in ${facts.runDir}/orchestrator-notes.md: that directory is the loop's own and not part of the tree.`,
     "Never kill a process you did not start, and never edit a file in the run directory by hand: the journal is the only state.",
+    "Never delete a worktree by hand or with --force: `git worktree remove` deletes ignored files without a word. Protect one you mean to keep with `git worktree lock`.",
     "Answer with --why: it is journaled, and the next orchestrator session reads it. The worker never sees it: it gets only the label or text, so a rejection or a correction names its defects in the answer itself (\"Reject: the radar clips at 375px\").",
     "A fresh orchestrator session needs only this guide, then status and pending. Start one every few iterations.",
   ];
