@@ -114,6 +114,68 @@ describe("linked worktrees", () => {
     assert.deepEqual((await inspectOne(path, later(), { discard: [".cache/", "data.grf"] })).keep, []);
   });
 
+  it("lets an ignored build directory go, but keeps an ignored file that only sits in or is named like one", async () => {
+    await commit(repo, ".gitignore", "build/\n*.secret\ntarget\n");
+    const path = addWorktree("built");
+    await mkdir(join(path, "app/build"), { recursive: true });
+    await writeFile(join(path, "app/build/app.js"), "generated");
+    assert.deepEqual((await inspectOne(path)).keep, []);
+
+    await mkdir(join(path, "dist"));
+    await writeFile(join(path, "dist/key.secret"), "only copy");
+    await writeFile(join(path, "target"), "only copy");
+
+    assert.deepEqual((await inspectOne(path)).keep, ["ignored files: dist/key.secret, target"]);
+  });
+
+  it("lets a tool cache go when git lists its files one by one", async () => {
+    await commit(repo, ".gitignore", "*.pyc\n");
+    const path = addWorktree("cached");
+    await mkdir(join(path, "src/__pycache__"), { recursive: true });
+    await writeFile(join(path, "src/__pycache__/a.pyc"), "");
+
+    assert.deepEqual((await inspectOne(path)).keep, []);
+  });
+
+  it("keeps an edit that git status was told not to show", async () => {
+    for (const flag of ["--assume-unchanged", "--skip-worktree"]) {
+      const path = addWorktree(`hidden${flag}`);
+      git(path, "update-index", flag, "a.txt");
+      await writeFile(join(path, "a.txt"), "edited\n");
+
+      assert.deepEqual((await inspectOne(path)).keep, ["files hidden from git status: a.txt"]);
+    }
+  });
+
+  it("does not take the files a sparse checkout leaves out for hidden edits", async () => {
+    await mkdir(join(repo, "docs"));
+    await commit(repo, "docs/b.txt", "two\n");
+    const path = addWorktree("sparse");
+    git(path, "sparse-checkout", "set", "--no-cone", "/a.txt");
+
+    assert.equal(await exists(join(path, "docs/b.txt")), false);
+    assert.deepEqual((await inspectOne(path)).keep, []);
+  });
+
+  it("sees untracked files whatever the user's git config hides", async () => {
+    const path = addWorktree("quiet");
+    git(repo, "config", "status.showUntrackedFiles", "no");
+    await writeFile(join(path, "new.txt"), "new\n");
+
+    assert.deepEqual((await inspectOne(path)).keep, ["uncommitted changes: new.txt"]);
+  });
+
+  it("keeps a worktree in the middle of a bisect or a rebase, though its tree is clean", async () => {
+    await commit(repo, "b.txt", "two\n");
+    const bisected = addWorktree("bisected");
+    git(bisected, "bisect", "start");
+    const rebased = addWorktree("rebased");
+    git(rebased, "-c", "sequence.editor=echo break >", "rebase", "-q", "-i", "HEAD~1");
+
+    assert.deepEqual((await inspectOne(bisected)).keep, ["git bisect in progress"]);
+    assert.deepEqual((await inspectOne(rebased)).keep, ["git rebase in progress"]);
+  });
+
   it("does not keep an ignored file the main checkout has the same copy of, but keeps one that differs", async () => {
     const path = addWorktree("copied");
     for (const checkout of [repo, path]) await writeFile(join(checkout, "local.grf"), "same");
@@ -186,6 +248,13 @@ describe("linked worktrees", () => {
 
     assert.equal(await exists(path), false);
     assert.equal(await exists(join(repo, "node_modules/dep.js")), true);
+  });
+
+  it("keeps an untracked symlink that no install makes, as git itself does", async () => {
+    const path = addWorktree("pointer");
+    await symlink("/no/such/target", join(path, "notes"));
+
+    await assert.rejects(removeWorktree(repo, "pointer", later()), /uncommitted changes: notes/);
   });
 
   it("refuses to remove a kept worktree and says why, leaving it as it was", async () => {

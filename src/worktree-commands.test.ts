@@ -30,6 +30,18 @@ describe("formatWorktrees", () => {
     ].join("\n"));
   });
 
+  it("gives a command the shell reads as the worktrees listed, whatever their directories are called", () => {
+    const paths = ["/w/my wt", "/w/it's", "/w/-dash", "/a/dup", "/b/dup", "/w/plain"];
+    const text = formatWorktrees("/my repo", GIB, paths.map((path) => ({
+      path, branch: "b", state: path === "/b/dup" ? "kept" as const : "finished" as const, keep: [], freesBytes: 0,
+    })));
+
+    const command = text.slice(text.lastIndexOf("autopilot worktrees remove "));
+    const words = execFileSync("sh", ["-c", `autopilot() { printf '%s\\n' "$@"; }; ${command}`], { encoding: "utf8" });
+
+    assert.deepEqual(words.trim().split("\n"), ["worktrees", "remove", "/w/my wt", "/w/it's", "/w/-dash", "/a/dup", "plain", "--repo", "/my repo"]);
+  });
+
   it("says when there is nothing to look at", () => {
     assert.equal(formatWorktrees("/r", GIB, []), "no linked worktrees, 1.0 GiB free on disk");
   });

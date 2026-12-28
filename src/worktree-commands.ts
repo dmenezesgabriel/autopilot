@@ -46,8 +46,19 @@ export function formatWorktrees(repoRoot: string, freeBytes: number | null, work
   return [
     `${worktrees.length} linked ${worktrees.length === 1 ? "worktree" : "worktrees"}, ${free}; removing the finished ones frees ${gib(freed)}`,
     ...sorted.map(lineOf),
-    ...(named.length === 0 ? [] : [`remove the finished: autopilot worktrees remove ${named.map(({ path }) => basename(path)).join(" ")} --repo ${repoRoot}`]),
+    ...(named.length === 0 ? [] : [`remove the finished: autopilot worktrees remove ${named.map(({ path }) => shellWord(nameOf(path, worktrees))).join(" ")} --repo ${shellWord(repoRoot)}`]),
   ].join("\n");
+}
+
+/** What `remove` takes for this worktree: its directory name, or its path when another shares the name or it reads as a flag. */
+function nameOf(path: string, worktrees: readonly LinkedWorktree[]): string {
+  const name = basename(path);
+  const isShared = worktrees.filter((tree) => basename(tree.path) === name).length > 1;
+  return isShared || !/^\w[\w.@+-]*$/.test(name) ? path : name;
+}
+
+function shellWord(text: string): string {
+  return /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
 }
 
 function lineOf(tree: SizedWorktree): string {

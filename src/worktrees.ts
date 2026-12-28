@@ -10,11 +10,20 @@ const run = promisify(execFile);
 /** Under a day since its last commit or checkout, a merged worktree may be a helper that has only just started. */
 const RECENT_MS = 24 * 60 * 60_000;
 
-/** Ignored paths an install, a build or a tool's next run restores. Any other may be the only copy of something. */
-const RESTORABLE = new Set([
-  "node_modules", ".venv", "target", "build", "dist", "out", ".gradle", ".kotlin",
+/** What an install or a tool's next run restores, with everything inside. Any other ignored path may be the only copy. */
+const CACHES = new Set([
+  "node_modules", ".venv", ".gradle", ".kotlin",
   "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".coverage",
 ]);
+
+/** What a build restores, but only when git ignores the directory itself: people keep files of their own under these names. */
+const BUILD_DIRECTORIES = new Set(["target", "build", "dist", "out"]);
+
+/** Files git keeps in a worktree's git directory while an operation waits to be continued. */
+const OPERATIONS: ReadonlyArray<readonly [file: string, name: string]> = [
+  ["BISECT_LOG", "bisect"], ["rebase-merge", "rebase"], ["rebase-apply", "rebase"],
+  ["MERGE_HEAD", "merge"], ["CHERRY_PICK_HEAD", "cherry-pick"], ["REVERT_HEAD", "revert"],
+];
 
 /** An ignored file larger than this is not compared with the main checkout's copy; it is kept. */
 const COMPARED_BYTES = 16 * 1024 * 1024;
@@ -84,7 +93,7 @@ export async function removeWorktree(
   const tree = await inspect(repoRoot, entry, await mainBranchRefs(repoRoot), host, accepted);
   if (tree.state === "missing") throw new Error(`${name} has no directory left; \`git worktree prune\` forgets it`);
   if (tree.state === "kept") throw new Error(`${name} is kept: ${tree.keep.join("; ")}`);
-  for (const path of await untrackedSymlinks(tree.path)) await unlink(join(tree.path, path));
+  for (const path of await dependencyLinks(tree.path, await statusOf(tree.path))) await unlink(join(tree.path, path));
   await git(repoRoot, ["worktree", "remove", "--", tree.path]);
   return tree;
 }
@@ -111,11 +120,12 @@ async function inspect(
   accepted: Accepted = {},
 ): Promise<LinkedWorktree> {
   const { path, branch } = entry;
-  if (!(await access(path).then(() => true, () => false))) return { path, branch, state: "missing", keep: [] };
+  if (!(await exists(path))) return { path, branch, state: "missing", keep: [] };
   const main = (await worktreeEntries(repoRoot))[0]?.path ?? repoRoot;
   const keep = [
     ...(entry.locked === null ? [] : [`locked: ${entry.locked || "no reason given"}`]),
     ...usersOf(path, host.processes),
+    ...(await operationsIn(path)),
     ...(await unsavedFilesIn(path, main, accepted.discard ?? [])),
     ...(await unmergedCommits(repoRoot, entry, bases, accepted.unmerged ?? false)),
   ];
@@ -132,20 +142,30 @@ function usersOf(path: string, processes: readonly ProcEntry[]): string[] {
   return [`in use by pid ${first.pid} (${first.cmdline.replace(/\s+/g, " ").slice(0, 60)})${more}`];
 }
 
+/** A paused operation can leave a clean tree, and removing the worktree deletes its state. */
+async function operationsIn(path: string): Promise<string[]> {
+  const gitDir = (await gitDirOf(path)) ?? path;
+  const waiting = await Promise.all(OPERATIONS.map(([file]) => exists(join(gitDir, file))));
+  return OPERATIONS.filter((_, at) => waiting[at]).map(([, name]) => `git ${name} in progress`);
+}
+
 /**
  * Work that exists only in this directory. Git itself refuses to remove uncommitted changes, but deletes ignored files
- * without a word. A symlink holds nothing of its own.
+ * and edits hidden from its status without a word.
  */
 async function unsavedFilesIn(path: string, main: string, discard: readonly string[]): Promise<string[]> {
   const entries = await statusOf(path);
-  const isLink = await Promise.all(entries.map((entry) => isSymlink(join(path, entry.path))));
-  const held = entries.filter(({ code }, at) => !(isLink[at] && (code === "??" || code === "!!")));
-  const changed = held.filter(({ code }) => code !== "!!").map((entry) => entry.path);
-  const ignored = held.filter(({ code }) => code === "!!").map((entry) => entry.path);
+  const links = await dependencyLinks(path, entries);
+  const changed = entries.filter(({ code }) => code !== "!!").map((entry) => entry.path).filter((file) => !links.includes(file));
+  const ignored = entries.filter(({ code }) => code === "!!").map((entry) => entry.path);
   const candidates = ignored.filter((file) => !isRestorable(file) && !isDiscarded(file, discard));
   const copied = await Promise.all(candidates.map((file) => isSameFile(join(path, file), join(main, file))));
   const precious = candidates.filter((_, at) => !copied[at]);
-  return [...listed("uncommitted changes", changed), ...listed("ignored files", precious)];
+  return [
+    ...listed("uncommitted changes", changed),
+    ...listed("files hidden from git status", await hiddenFilesIn(path)),
+    ...listed("ignored files", precious),
+  ];
 }
 
 /** Whether the main checkout holds the same file: a hook or a local setting copied in when the worktree was made. */
@@ -156,8 +176,9 @@ async function isSameFile(path: string, mainPath: string): Promise<boolean> {
   return ownBytes.equals(otherBytes);
 }
 
+/** `file` as git status gives it: a directory ends in a slash. */
 function isRestorable(file: string): boolean {
-  return file.split("/").some((part) => RESTORABLE.has(part));
+  return file.split("/").some((part) => CACHES.has(part)) || (file.endsWith("/") && BUILD_DIRECTORIES.has(basename(file)));
 }
 
 function isDiscarded(file: string, discard: readonly string[]): boolean {
@@ -237,14 +258,28 @@ function entryOf(block: string): GitEntry {
 type StatusEntry = { code: string; path: string };
 
 async function statusOf(path: string): Promise<StatusEntry[]> {
-  const output = await git(path, ["status", "--porcelain", "-z", "--no-renames", "--ignored=matching"]);
+  // The user's own config can hide untracked files or submodule edits, so both are asked for.
+  const output = await git(path, ["status", "--porcelain", "-z", "--no-renames", "--ignored=matching", "--untracked-files=normal", "--ignore-submodules=none"]);
   return output.split("\0").filter((line) => line !== "").map((line) => ({ code: line.slice(0, 2), path: line.slice(3) }));
 }
 
-async function untrackedSymlinks(path: string): Promise<string[]> {
-  const untracked = (await statusOf(path)).filter(({ code }) => code === "??").map((entry) => entry.path);
-  const links = await Promise.all(untracked.map((file) => isSymlink(join(path, file))));
-  return untracked.filter((_, at) => links[at]);
+/** Files marked assume-unchanged (a lower-case tag) or skip-worktree (S); a sparse checkout marks the ones it leaves out. */
+async function hiddenFilesIn(path: string): Promise<string[]> {
+  const tagged = (await git(path, ["ls-files", "-v", "-z"])).split("\0").filter((line) => /^[a-zS] /.test(line));
+  const files = tagged.map((line) => line.slice(2));
+  const present = await Promise.all(files.map((file) => exists(join(path, file))));
+  return files.filter((_, at) => present[at]);
+}
+
+/** Untracked links to another checkout's dependencies: `node_modules/` in .gitignore does not match a symlink. */
+async function dependencyLinks(path: string, entries: readonly StatusEntry[]): Promise<string[]> {
+  const named = entries.filter((entry) => entry.code === "??" && CACHES.has(basename(entry.path))).map((entry) => entry.path);
+  const links = await Promise.all(named.map((file) => isSymlink(join(path, file))));
+  return named.filter((_, at) => links[at]);
+}
+
+function exists(path: string): Promise<boolean> {
+  return access(path).then(() => true, () => false);
 }
 
 function isSymlink(path: string): Promise<boolean> {
