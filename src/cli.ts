@@ -3,6 +3,7 @@ import { isEntryPoint } from "./entry-point.ts";
 import { main as runLoop } from "./run.ts";
 import { doctorCommand, events, guide, init, pending, psCommand, readVersion, schemaCommand, simulateCommand, validate, waitCommand, watch } from "./workflow-commands.ts";
 import { messageOf } from "./error-message.ts";
+import { worktreesCommand } from "./worktree-commands.ts";
 
 const USAGE = `autopilot: drives an ACP coding agent through a repository's backlog, one session per commit.
 
@@ -18,6 +19,8 @@ usage: autopilot <command> [--repo <dir>] ...
   events [--json]    every event a workflow can name, with its fields
   simulate           replay the journal through the workflow, running nothing
   ps [--all] [--json] list active workers across directories (today's commits, live activity, next rows)
+  worktrees [--json] the linked worktrees: which are finished, what each frees, why the rest are kept
+  worktrees remove <name>... [--discard <ignored path>] [--unmerged]   remove them, keeping branches; refuses to lose work
   status             what runs, what waits, what finished
   pending            the questions and replies still waiting, as JSON
   watch [--types a,b|+a,-b]  print, as JSON lines, the events an orchestrator must act on
@@ -52,11 +55,8 @@ export async function cli(argv: string[]): Promise<number> {
   if (isCtlCommand(command)) return print(await runCtl(argv));
   if (command === "validate") return print(await validate(rest));
   if (command === "schema") return print(schemaCommand(rest));
-  if (command === "doctor") {
-    const { output, code } = await doctorCommand(rest);
-    console.log(output);
-    return code;
-  }
+  if (command === "doctor") return printWithCode(await doctorCommand(rest));
+  if (command === "worktrees") return printWithCode(await worktreesCommand(rest));
   if (command === "events") return print(events(rest));
   if (command === "init") return print(await init(rest));
   if (command === "guide") return print(await guide(rest));
@@ -66,6 +66,11 @@ export async function cli(argv: string[]): Promise<number> {
   if (command === "--version" || command === "-v") return print(await readVersion());
   if (command === "" || isHelpFlag(command) || command === "help") return print(USAGE);
   throw new Error(`unknown command ${JSON.stringify(command)}\n\n${USAGE}`);
+}
+
+function printWithCode({ output, code }: { output: string; code: number }): number {
+  console.log(output);
+  return code;
 }
 
 function isHelpFlag(argument: string): boolean {

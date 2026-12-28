@@ -9,9 +9,10 @@ import { runContextFor, type RunContext } from "./ctl.ts";
 import { messageOf } from "./error-message.ts";
 import { GitCli, isIgnoredByGit } from "./git-probe.ts";
 import { readTextIfPresent } from "./optional-file.ts";
-import { readHostReadings } from "./preflight.ts";
+import { isNearDiskFloor, readHostReadings, readProcEntries } from "./preflight.ts";
 import { isProcessAlive } from "./run-dir.ts";
 import { commandFor } from "./session.ts";
+import { inspectWorktrees } from "./worktrees.ts";
 
 export type CheckStatus = "ok" | "warn" | "fail";
 export type DoctorCheck = { name: string; status: CheckStatus; detail: string };
@@ -85,8 +86,20 @@ async function checkDisk(context: RunContext): Promise<DoctorCheck> {
   if (minFreeGb <= 0) return { name: "disk", status: "ok", detail };
   const lowest = [runGb, tmpGb].filter((v): v is number => v !== null);
   if (lowest.some((v) => v < minFreeGb)) return { name: "disk", status: "fail", detail };
-  if (lowest.some((v) => v < minFreeGb * 2)) return { name: "disk", status: "warn", detail: `${detail} — approaching floor` };
+  if (lowest.some((v) => isNearDiskFloor(v * GIB, minFreeGb))) return { name: "disk", status: "warn", detail: `${detail} — approaching floor` };
   return { name: "disk", status: "ok", detail };
+}
+
+async function checkWorktrees(repoRoot: string): Promise<DoctorCheck> {
+  try {
+    const trees = await inspectWorktrees(repoRoot, { nowMs: Date.now(), processes: await readProcEntries() });
+    const finished = trees.filter(({ state }) => state === "finished").length;
+    const detail = `${trees.length} linked, ${finished} finished`;
+    if (finished === 0) return { name: "worktrees", status: "ok", detail };
+    return { name: "worktrees", status: "warn", detail: `${detail}: \`autopilot worktrees\` says which can go` };
+  } catch (error) {
+    return { name: "worktrees", status: "warn", detail: messageOf(error) };
+  }
 }
 
 async function checkGitignore(repoRoot: string, runDirPath: string): Promise<DoctorCheck> {
@@ -130,7 +143,7 @@ async function checkLoop(context: RunContext): Promise<DoctorCheck> {
 
 /**
  * Runs ordered preflight & environment diagnostics for a repository (`autopilot doctor`),
- * checking workflow validity, git HEAD, harness executable, disk + /tmp free space, gitignore, backlog, and loop lock.
+ * checking workflow validity, git HEAD, harness executable, disk + /tmp free space, linked worktrees, gitignore, backlog, and loop lock.
  */
 export async function runDoctor(
   repoRoot: string,
@@ -162,6 +175,7 @@ export async function runDoctor(
     await checkGit(repoRoot),
     await checkHarness(context),
     await checkDisk(context),
+    await checkWorktrees(repoRoot),
     await checkGitignore(repoRoot, context.runDir.path),
     await checkBacklog(repoRoot, context),
     await checkLoop(context),

@@ -6,7 +6,7 @@ import type { GitProbe } from "./iteration.ts";
 const run = promisify(execFile);
 
 /** Non-interactive C-locale environment so git output never varies by locale or blocks on a credential prompt. */
-function gitEnv(): NodeJS.ProcessEnv {
+export function gitEnv(): NodeJS.ProcessEnv {
   return { ...process.env, LC_ALL: "C", GIT_TERMINAL_PROMPT: "0" };
 }
 

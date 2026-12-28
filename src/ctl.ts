@@ -16,6 +16,7 @@ import { requiredValue, splitFlag } from "./flags.ts";
 import { describeSummary, summarizeJournal } from "./journal-summary.ts";
 import { describeNextSession } from "./next-session.ts";
 import { checkAnswer, checkStop, type AnswerRequest, type LoopLiveness } from "./operator-checks.ts";
+import { isNearDiskFloor, readHostReadings } from "./preflight.ts";
 import { RunDir, isProcessAlive } from "./run-dir.ts";
 import { listOrders, orderCommand } from "./order-commands.ts";
 import { DEFAULT_TAIL_OPTIONS, formatTranscriptTail, latestTranscriptIn, readTranscriptTail } from "./transcript-tail.ts";
@@ -69,7 +70,18 @@ async function status(context: RunContext, repoRoot: string): Promise<string> {
     : [`paused: ${paused.reason ?? "by operator"}${paused.at ? ` (since ${paused.at})` : ""}`];
   const healthLines = formatStatusHealth(analyzeJournal(events, alive ? { nowMs: Date.now() } : {}));
   const hint = `orchestrating this loop? \`autopilot guide --repo ${repoRoot}\` says how`;
-  return [describeSummary(summary, pid, alive, await nextSessionLines(context)), ...pauseLine, ...healthLines, hint].join("\n");
+  return [describeSummary(summary, pid, alive, await nextSessionLines(context)), ...pauseLine, ...(await diskLines(context, repoRoot)), ...healthLines, hint].join("\n");
+}
+
+async function diskLines(context: RunContext, repoRoot: string): Promise<string[]> {
+  const { freeBytes } = await readHostReadings(repoRoot);
+  return lowDiskLines(freeBytes ?? null, context.workflow?.minFreeGb ?? 1);
+}
+
+/** Said while there is still room to act, since below the floor no session starts. */
+export function lowDiskLines(freeBytes: number | null, minFreeGb: number): string[] {
+  if (freeBytes === null || !isNearDiskFloor(freeBytes, minFreeGb)) return [];
+  return [`disk low: ${(freeBytes / 1024 ** 3).toFixed(1)} GiB free, no session starts below ${minFreeGb} GiB; \`autopilot worktrees\` lists finished ones to remove`];
 }
 
 /** Writes the answer or reply the loop waits on, after checking the journal and the lock say one does. */

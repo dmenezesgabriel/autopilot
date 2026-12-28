@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { formatDoctorReport, runDoctor } from "./doctor.ts";
 
@@ -40,6 +40,7 @@ describe("runDoctor", () => {
         ["git", "ok"],
         ["harness", "ok"],
         ["disk", "ok"],
+        ["worktrees", "ok"],
         ["gitignore", "ok"],
         ["backlog", "ok"],
         ["loop", "ok"],
@@ -47,6 +48,24 @@ describe("runDoctor", () => {
     );
     assert.match(formatDoctorReport(report), /autopilot doctor: ok/);
     assert.match(formatDoctorReport(report), /next row: R-1/);
+  });
+
+  it("warns about a finished worktree without failing", async () => {
+    const linked = `${repo}-linked`;
+    execFileSync("git", ["worktree", "add", "-q", "-b", "done", linked], { cwd: repo });
+    try {
+      const old = new Date(Date.now() - 3 * 24 * 60 * 60_000);
+      const gitDir = join(repo, ".git/worktrees", basename(linked));
+      for (const file of ["HEAD", "logs/HEAD"]) await utimes(join(gitDir, file), old, old);
+
+      const report = await runDoctor(repo);
+
+      const check = report.checks.find((c) => c.name === "worktrees");
+      assert.deepEqual([report.ok, check?.status], [true, "warn"]);
+      assert.match(String(check?.detail), /^1 linked, 1 finished: `autopilot worktrees`/);
+    } finally {
+      await rm(linked, { recursive: true, force: true });
+    }
   });
 
   it("fails on missing harness executable and warns when run_dir is not ignored by git", async () => {

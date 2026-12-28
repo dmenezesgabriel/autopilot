@@ -69,7 +69,7 @@ function hostBusyBlocker(
     if (freeGb < minFreeGb) {
       return {
         kind: "host_disk",
-        reason: `only ${freeGb.toFixed(2)} GiB free on disk (limit ${minFreeGb} GiB)`,
+        reason: `only ${freeGb.toFixed(2)} GiB free on disk (limit ${minFreeGb} GiB); \`autopilot worktrees\` lists finished ones to remove`,
       };
     }
   }
@@ -83,6 +83,11 @@ function hostBusyBlocker(
     }
   }
   return null;
+}
+
+/** Whether free disk space is within twice the floor below which no session starts: time to make room before it does. */
+export function isNearDiskFloor(freeBytes: number, minFreeGb: number): boolean {
+  return minFreeGb > 0 && freeBytes < minFreeGb * 2 * GIB;
 }
 
 /**

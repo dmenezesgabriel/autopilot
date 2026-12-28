@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { isCtlCommand, runCtl, splitRunDir, splitWhy, splitWorkflow, useArguments } from "./ctl.ts";
+import { isCtlCommand, lowDiskLines, runCtl, splitRunDir, splitWhy, splitWorkflow, useArguments } from "./ctl.ts";
 
 describe("splitWhy", () => {
   it("leaves the arguments alone when no reason is given", () => {
@@ -283,6 +283,17 @@ describe("status says what the next session will run on from the files that deci
     const status = await runCtl(["status", "--repo", repo]);
 
     assert.match(status, /next session: devin, model swe-2-high, effort default\n  override in choice\.json \(harness devin, model swe-2-high\)/);
+  });
+});
+
+describe("status warns while there is still room to act on a filling disk", () => {
+  const GIB = 1024 ** 3;
+
+  it("says so under twice the floor, and stays quiet above it or when the floor is off or unreadable", () => {
+    assert.deepEqual(lowDiskLines(5.5 * GIB, 3), [
+      "disk low: 5.5 GiB free, no session starts below 3 GiB; `autopilot worktrees` lists finished ones to remove",
+    ]);
+    assert.deepEqual([lowDiskLines(6 * GIB, 3), lowDiskLines(0, 0), lowDiskLines(null, 3)], [[], [], []]);
   });
 });
 
