@@ -1,7 +1,7 @@
 import type { AgentDialect, PermissionAsk, Question } from "./agent-dialect.ts";
 import type { AgentSignal } from "./agent-signal.ts";
 import { isStopReason, STOP_REASONS, type StopReason } from "./decide.ts";
-import { JsonRpcConnection, RpcError, type LineChannel } from "./json-rpc.ts";
+import { ChannelClosedError, JsonRpcConnection, RpcError, type LineChannel } from "./json-rpc.ts";
 import type { McpServerRef } from "./mcp-http-server.ts";
 
 export interface AgentHandlers {
@@ -88,6 +88,9 @@ function optionOf(
 export class AcpAgent {
   private readonly rpc: JsonRpcConnection;
   private sessionId = "";
+  /** Settles with the prompt the agent is working on; null between turns. */
+  private openTurn: Promise<void> | null = null;
+  private ending = false;
   private readonly chosen: Record<Choice["key"], ChosenOption | null> = {
     model: null,
     effort: null,
@@ -216,10 +219,18 @@ export class AcpAgent {
    * decides on it, and an unknown one would otherwise surface as a failure inside the decision).
    */
   async prompt(blocks: PromptBlock[]): Promise<StopReason> {
-    const reply = (await this.rpc.request("session/prompt", {
+    const request = this.rpc.request("session/prompt", {
       sessionId: this.sessionId,
       prompt: blocks,
-    })) as { stopReason?: unknown };
+    });
+    this.openTurn = request.then(() => undefined, () => undefined);
+    await this.openTurn;
+    this.openTurn = null;
+    if (this.ending) {
+      await this.rpc.closed;
+      throw new ChannelClosedError("session/prompt");
+    }
+    const reply = (await request) as { stopReason?: unknown };
     if (!isStopReason(reply.stopReason)) {
       throw new Error(
         `session/prompt replied with stopReason ${JSON.stringify(reply.stopReason)}; expected one of ${STOP_REASONS.join(", ")}`,
@@ -230,6 +241,24 @@ export class AcpAgent {
 
   cancel(): void {
     this.rpc.notify("session/cancel", { sessionId: this.sessionId });
+  }
+
+  /**
+   * Cancels the turn in progress, if any, and resolves once the agent has answered it: call it before the
+   * agent's process is stopped. The prompt then ends as a closed channel ends it, never as an answer: opencode
+   * 2.4.3 answers a SIGTERM with `cancelled`, the loop took that for the turn's result and exited in the middle
+   * of its own teardown, and opencode kept the session as unfinished work, which its background service later
+   * ran again with nobody driving it (2026-12-29: two sessions committed, and one pushed, 2 h after their loops
+   * stopped).
+   *
+   * @example
+   * await agent.endTurn(); // the agent is idle, and its process may be stopped
+   */
+  async endTurn(): Promise<void> {
+    if (this.openTurn === null) return;
+    this.ending = true;
+    this.cancel();
+    await this.openTurn;
   }
 
   private async answer(method: string, params: unknown): Promise<unknown> {

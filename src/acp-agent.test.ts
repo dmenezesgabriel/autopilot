@@ -440,3 +440,42 @@ describe("AcpAgent session/new", () => {
   });
 });
 
+describe("AcpAgent.endTurn", () => {
+  it("cancels the open turn and resolves once the agent has answered it", async () => {
+    const { agent, channel } = connect();
+    void agent.prompt([{ type: "text", text: "work" }]).catch(() => undefined);
+    const promptId = channel.lastSent()["id"];
+
+    const ended = agent.endTurn();
+    assertPartial(channel.lastSent(), { method: "session/cancel" });
+    channel.deliver({ id: promptId, result: { stopReason: "cancelled" } });
+
+    await ended;
+  });
+
+  it("ends the prompt as a closed channel does, never as a cancelled turn the loop would act on", async () => {
+    const { agent, channel } = connect();
+    let settled = false;
+    const prompt = agent.prompt([{ type: "text", text: "work" }]).finally(() => (settled = true));
+    const refused = assert.rejects(prompt, /channel closed before "session\/prompt"/);
+    const promptId = channel.lastSent()["id"];
+
+    const ended = agent.endTurn();
+    channel.deliver({ id: promptId, result: { stopReason: "cancelled" } });
+    await ended;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(settled, false);
+
+    channel.close();
+    await refused;
+  });
+
+  it("sends nothing when no turn is open", async () => {
+    const { agent, channel } = connect();
+    const before = channel.sent.length;
+
+    await agent.endTurn();
+
+    assert.equal(channel.sent.length, before);
+  });
+});
