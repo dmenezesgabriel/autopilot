@@ -4656,7 +4656,7 @@
         },
         "model_switch_failed": {
           "type": "array",
-          "description": "The agent refused to switch the running session to a chain element; the session stays where it is (fields: to, error).",
+          "description": "The agent refused a chain element: a running session stays where it is, and a starting one yields so the next runs on another element (fields: to, error).",
           "items": {
             "type": "object",
             "additionalProperties": false,
