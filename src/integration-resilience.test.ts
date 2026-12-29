@@ -147,6 +147,25 @@ describe("a loop that dies mid-session", () => {
   });
 });
 
+describe("a loop stopped by a signal while the agent works", () => {
+  it("has the agent end its turn before it stops the agent, and starts nothing more", async () => {
+    const result = await run({
+      workflow: APPROVES_PLAN,
+      sessions: [{ plan: "Ship R-1.", hold: true }],
+      files: ONE_ROW,
+      during: async (live) => {
+        await live.waitForEvent("plan_approved");
+        await live.kill("SIGTERM");
+      },
+    });
+
+    assert.equal(result.exitCode, 0);
+    assert.match(await result.state("cancels.log"), /^00000000-0000-0000-0000-000000000001\n$/);
+    assert.equal(typesOf(result).filter((type) => type === "session_started").length, 1);
+    assert.equal(typesOf(result).includes("loop_halted"), false);
+  });
+});
+
 describe("a second loop in the same repository", () => {
   it("is refused with the pid that holds the directory, exiting 1 so a service unit does not restart into it, and the first loop is not disturbed", async () => {
     let second: { code: number | null; stderr: string } = { code: null, stderr: "" };

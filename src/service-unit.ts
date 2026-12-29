@@ -21,7 +21,9 @@ export const unitNameFor = (repoRoot: string): string => `autopilot-${basename(r
  * The loop's own exit codes decide what is restarted. Exit 1 is its circuit breaker (no progress in two
  * iterations, a weekly limit, a refusal): restarting that would spend credits on a run the loop judged
  * stuck, so it is excluded. A crash (exit 2) or a kill is restarted, after a pause, at most five times an
- * hour. `systemd` reads the loop's SIGTERM stop as a normal stop.
+ * hour. `systemd` reads the loop's SIGTERM stop as a normal stop. `KillMode=mixed` sends that SIGTERM to the
+ * loop alone, which ends the agent's turn before it stops the agent; systemd's default signals every process
+ * at once, and the agent then dies in mid-turn. What is left when the loop has exited is killed.
  *
  * @example
  * renderUnit({ repoRoot: "/r/app", command: ["/n/bin/node", "/a/dist/cli.js"], home: "/h", runArguments: [] });
@@ -48,6 +50,7 @@ export function renderUnit(input: UnitInput): string {
     "Restart=on-failure",
     "RestartSec=30",
     "RestartPreventExitStatus=1",
+    "KillMode=mixed",
     "",
     "[Install]",
     "WantedBy=default.target",

@@ -10,7 +10,7 @@
 //   work: shell text                                        run in the repository when the session works
 //   silentFirstTurn: text                                   first working turn ends with this message and no work
 //   rateLimit: { resetsInSeconds, type }                    first working turn ends on a rejected usage limit
-//   hold: true                                              the working turn never ends, so a test can kill the loop mid-session
+//   hold: true                                              the working turn ends only when it is cancelled, so a test can kill the loop mid-session
 //   models: { current, offered: [id, ...] }                 reports a model option, takes `session/set_config_option` for it (an id it
 //                                                           does not offer is an error reply) and logs each selection to models.log
 import { execSync } from "node:child_process";
@@ -32,6 +32,7 @@ let silenced = false;
 let limited = false;
 let worked = false;
 let followedUp = false;
+let endHeldTurn = () => {};
 let nextRequestId = 100;
 const waiting = new Map();
 let cwd = process.cwd();
@@ -127,7 +128,7 @@ async function planTurn() {
 }
 
 function workTurn() {
-  if (me.hold) return new Promise(() => {});
+  if (me.hold) return new Promise((resolve) => (endHeldTurn = () => (log("cancels.log", sessionId), resolve("cancelled"))));
   if (me.rateLimit && !limited) {
     limited = true;
     rateLimitFrame();
@@ -173,5 +174,6 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     waiting.delete(message.id);
     return;
   }
+  if (message.method === "session/cancel") return endHeldTurn();
   if (message.id !== undefined) void onRequest(message);
 });

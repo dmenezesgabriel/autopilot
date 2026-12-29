@@ -46,6 +46,10 @@ describe("renderUnit", () => {
     assert.match(unit, /^RestartPreventExitStatus=1$/m);
   });
 
+  it("signals only the loop on a stop, so it can end the agent's turn before the agent's own processes die", () => {
+    assert.match(renderUnit(INPUT), /^KillMode=mixed$/m);
+  });
+
   it("limits restarts, so a loop that cannot start does not retry forever", () => {
     const unit = renderUnit(INPUT);
 

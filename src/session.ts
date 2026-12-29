@@ -29,11 +29,14 @@ import { newSessionMark, ProcfsSessionProcesses, REAP_TIMING, reapSession, SESSI
 import { MarkedTurnCensus } from "./turn-census.ts";
 import { compressOldTranscripts } from "./transcript-retention.ts";
 import { executeModeOf } from "./workflow.ts";
+import { runBounded } from "./signal-journal.ts";
 import { evaluateFinishChecks, runFinishCheckCommand } from "./finish-checks.ts";
 import { captureSessionGuards, defaultSessionGuardPorts, teardownSessionGuards } from "./session-guards.ts";
 import { prepareSessionScratch, SCRATCH_ENV_VAR } from "./session-scratch.ts";
 
 const BACKGROUND_POLL_MS = 10_000;
+/** A live agent answers a cancel within about a second, even on a loaded host; one that does not is stopped anyway. */
+const END_TURN_MS = 5_000;
 
 /** What one session runs on: the agent's profile and executable, and the model and effort asked of it. */
 export type SessionChoice = {
@@ -373,6 +376,7 @@ export async function runSession(
     if (tornDown) return;
     tornDown = true;
     session.watcher.stopAll();
+    await runBounded(() => session.agent.endTurn(), END_TURN_MS);
     await session.spawned.stop();
     await session.askServer?.stop();
     await reapSession(session.mark, {

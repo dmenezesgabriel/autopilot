@@ -62,13 +62,20 @@ const METHOD_NOT_FOUND = -32601;
 export class JsonRpcConnection {
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
+  /** Resolves when the connection is lost; never rejects. */
+  readonly closed: Promise<void>;
 
   constructor(
     private readonly channel: LineChannel,
     private readonly handlers: RpcHandlers,
   ) {
     channel.onLine((line) => this.receive(line));
-    channel.onClose(() => this.failPending());
+    this.closed = new Promise((resolve) => {
+      channel.onClose(() => {
+        this.failPending();
+        resolve();
+      });
+    });
   }
 
   request(method: string, params: unknown): Promise<unknown> {

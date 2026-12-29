@@ -5,16 +5,23 @@ export type SignalJournalDeps = {
   emit(event: LoopEvent): Promise<void>;
   /** Optional graceful teardown (stop active session, reap children, drain hooks) before releasing locks. */
   cleanup?(): Promise<void>;
-  /** Maximum milliseconds to wait for `cleanup()` before releasing locks and exiting (default 15_000). */
+  /** Maximum milliseconds to wait for `cleanup()` before releasing locks and exiting (default 20_000). */
   cleanupTimeoutMs?: number;
   release(): Promise<void>;
   exit(code: number): void;
 };
 
 const SIGNALS: NodeJS.Signals[] = ["SIGTERM", "SIGINT", "SIGHUP"];
-const DEFAULT_CLEANUP_TIMEOUT_MS = 15_000;
+// Holds the longest teardown of a session: 5 s for its turn to end, 10 s for the agent to exit, 5 s for what it left.
+const DEFAULT_CLEANUP_TIMEOUT_MS = 20_000;
 
-async function runBounded(task: () => Promise<void>, timeoutMs: number): Promise<void> {
+/**
+ * Waits for a teardown step, but no longer than `timeoutMs`; a step that fails counts as finished.
+ *
+ * @example
+ * await runBounded(() => agent.endTurn(), 5_000);
+ */
+export async function runBounded(task: () => Promise<void>, timeoutMs: number): Promise<void> {
   let timer: NodeJS.Timeout | undefined;
   try {
     await Promise.race([
