@@ -150,11 +150,11 @@ describe("a loop that dies mid-session", () => {
 describe("a loop stopped by a signal while the agent works", () => {
   it("has the agent end its turn before it stops the agent, and starts nothing more", async () => {
     const result = await run({
-      workflow: APPROVES_PLAN,
+      workflow: "harness: claude\n",
       sessions: [{ plan: "Ship R-1.", hold: true }],
       files: ONE_ROW,
       during: async (live) => {
-        await live.waitForEvent("plan_approved");
+        await live.waitForEvent("plan_ready"); // asked for inside the only turn, which then holds
         await live.kill("SIGTERM");
       },
     });

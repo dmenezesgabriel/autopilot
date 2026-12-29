@@ -219,6 +219,7 @@ export class AcpAgent {
    * decides on it, and an unknown one would otherwise surface as a failure inside the decision).
    */
   async prompt(blocks: PromptBlock[]): Promise<StopReason> {
+    if (this.ending) return this.endedByStop();
     const request = this.rpc.request("session/prompt", {
       sessionId: this.sessionId,
       prompt: blocks,
@@ -226,10 +227,7 @@ export class AcpAgent {
     this.openTurn = request.then(() => undefined, () => undefined);
     await this.openTurn;
     this.openTurn = null;
-    if (this.ending) {
-      await this.rpc.closed;
-      throw new ChannelClosedError("session/prompt");
-    }
+    if (this.ending) return this.endedByStop();
     const reply = (await request) as { stopReason?: unknown };
     if (!isStopReason(reply.stopReason)) {
       throw new Error(
@@ -239,24 +237,30 @@ export class AcpAgent {
     return reply.stopReason;
   }
 
+  /** Ends a prompt of a stopped session as a closed channel does, once the agent is gone. */
+  private async endedByStop(): Promise<never> {
+    await this.rpc.closed;
+    throw new ChannelClosedError("session/prompt");
+  }
+
   cancel(): void {
     this.rpc.notify("session/cancel", { sessionId: this.sessionId });
   }
 
   /**
-   * Cancels the turn in progress, if any, and resolves once the agent has answered it: call it before the
-   * agent's process is stopped. The prompt then ends as a closed channel ends it, never as an answer: opencode
-   * 2.4.3 answers a SIGTERM with `cancelled`, the loop took that for the turn's result and exited in the middle
-   * of its own teardown, and opencode kept the session as unfinished work, which its background service later
-   * ran again with nobody driving it (2026-12-29: two sessions committed, and one pushed, 2 h after their loops
-   * stopped).
+   * Cancels the turn in progress, if any, and resolves once the agent has answered it; no turn starts after
+   * it, so a stop between two turns holds too. Call it before the agent's process is stopped. The prompt then
+   * ends as a closed channel ends it, never as an answer: opencode 2.4.3 answers a SIGTERM with `cancelled`,
+   * the loop took that for the turn's result and exited in the middle of its own teardown, and opencode kept
+   * the session as unfinished work, which its background service later ran again with nobody driving it
+   * (2026-12-29: two sessions committed, and one pushed, 2 h after their loops stopped).
    *
    * @example
    * await agent.endTurn(); // the agent is idle, and its process may be stopped
    */
   async endTurn(): Promise<void> {
-    if (this.openTurn === null) return;
     this.ending = true;
+    if (this.openTurn === null) return;
     this.cancel();
     await this.openTurn;
   }
