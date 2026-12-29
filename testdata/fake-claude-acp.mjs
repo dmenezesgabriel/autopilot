@@ -32,6 +32,7 @@ let silenced = false;
 let limited = false;
 let worked = false;
 let followedUp = false;
+let cancelled = false;
 let endHeldTurn = () => {};
 let nextRequestId = 100;
 const waiting = new Map();
@@ -128,7 +129,7 @@ async function planTurn() {
 }
 
 function workTurn() {
-  if (me.hold) return new Promise((resolve) => (endHeldTurn = () => (log("cancels.log", sessionId), resolve("cancelled"))));
+  if (me.hold) return cancelled ? "cancelled" : new Promise((resolve) => (endHeldTurn = () => resolve("cancelled")));
   if (me.rateLimit && !limited) {
     limited = true;
     rateLimitFrame();
@@ -174,6 +175,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     waiting.delete(message.id);
     return;
   }
-  if (message.method === "session/cancel") return endHeldTurn();
+  if (message.method === "session/cancel") {
+    cancelled = true;
+    log("cancels.log", sessionId);
+    return endHeldTurn();
+  }
   if (message.id !== undefined) void onRequest(message);
 });

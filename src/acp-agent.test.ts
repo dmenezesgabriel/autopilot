@@ -470,12 +470,15 @@ describe("AcpAgent.endTurn", () => {
     await refused;
   });
 
-  it("sends nothing when no turn is open", async () => {
+  it("sends nothing when no turn is open, and starts none after it", async () => {
     const { agent, channel } = connect();
     const before = channel.sent.length;
 
     await agent.endTurn();
+    const refused = assert.rejects(agent.prompt([{ type: "text", text: "more" }]), /channel closed before "session\/prompt"/);
 
     assert.equal(channel.sent.length, before);
+    channel.close();
+    await refused;
   });
 });
