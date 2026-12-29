@@ -154,7 +154,7 @@ When a choice hits a limit that names no reset time again without completing a c
 
 Both ways back to the preferred element are probes by trying it. Before every turn, a session running below the head of the chain checks whether a better element's mark has expired and goes back up (`model_switched`, `why: limit_lifted`); a still-limited element costs one rejected request and a re-mark. At every iteration boundary the same check picks the session's first element. The preferred element is therefore tried again as soon as its mark expires, never on a guess about when the provider will have capacity.
 
-If the agent refuses a switch (a model it does not offer, an error reply), the previous model is put back, `model_switch_failed` is journaled and wakes an orchestrator, the refused element is not tried again for `retry_after_minutes`, and the iteration yields as if no element were free. A previous model that cannot be put back raises an error instead of leaving the session in a state nobody knows.
+If the agent refuses a switch (a model it does not offer, an error reply), the previous model is put back, `model_switch_failed` is journaled and wakes an orchestrator, the refused element is not tried again for `retry_after_minutes`, and the iteration yields as if no element were free. A session that starts on an element the agent does not offer is handled the same way: the element is marked, the iteration yields before any token is spent, and the next session runs the next free element. A previous model that cannot be put back raises an error instead of leaving the session in a state nobody knows.
 
 `rotation.json` in the run directory holds the marks; a file that cannot be read is journaled as `agent_choice_invalid` and nothing rotates, like a `choice.json` it cannot read. The chain's yield (`iteration_yielded` with `viaChain`) does not count toward the no-progress breaker, so a loop whose every model is limited waits for the first mark to expire however long that takes, and never ends because of it overnight. It cannot spin: a switch or yield only happens for a wait over `min_wait_minutes`, so every mark outlasts it, and once all elements are marked the loop sleeps until the soonest expires. A workflow handler's `yield:` moves to another agent without waiting, so it still counts, and two in a row still end the run; so does a row that stops producing commits.
 
@@ -196,7 +196,7 @@ Each of the four resolves on its own, highest first:
 | the workflow's `harnesses.<harness>` and `harness` | the file, re-read every iteration | until edited |
 | the harness's own default | | |
 
-An override says only what it names: `--model haiku` changes the model and leaves the harness and effort to the workflow, and a later edit to the workflow's harness still takes effect. `autopilot use --reset` removes the override, so the workflow decides again. A model or effort the harness does not offer halts the iteration before any token is spent, listing what it offers.
+An override says only what it names: `--model haiku` changes the model and leaves the harness and effort to the workflow, and a later edit to the workflow's harness still takes effect. `autopilot use --reset` removes the override, so the workflow decides again. A model or effort the harness does not offer halts the iteration before any token is spent, listing what it offers; an element of `limits.fallback.chain` is skipped instead.
 
 ## Handlers
 

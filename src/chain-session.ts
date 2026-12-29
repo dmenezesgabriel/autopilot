@@ -76,6 +76,21 @@ export class ChainSession {
     return { kind: "yield", wakeAt, reason: this.yieldReason(wakeAt, state, now) };
   }
 
+  /**
+   * What to do when the agent refuses the session's own choice before any work: a chain element is marked
+   * as a refused switch is and the iteration yields, so the next boundary picks another; null for a choice
+   * outside the chain, which nothing may silently replace.
+   *
+   * @example
+   * await walk.onStartRefused('--model "x" is not a model the agent offers', new Date()); // => the yield's reason, or null
+   */
+  async onStartRefused(refusal: string, now: Date): Promise<string | null> {
+    if (indexInChain(this.fb.chain, this.current) === -1) return null;
+    const state = await this.store.read();
+    await this.markRefused(this.current, refusal, state, now);
+    return `${refusal}; ${this.forecast(state, now)}`;
+  }
+
   /** Clears backoff strikes once the current choice completes a turn cleanly, at most one store check per choice. */
   async recordSuccess(): Promise<void> {
     if (indexInChain(this.fb.chain, this.current) === -1) return;
@@ -104,20 +119,25 @@ export class ChainSession {
       this.current = to;
       return true;
     }
-    await this.emit({ type: "model_switch_failed", to, error: refusal });
-    markLimited(state, to, new Date(now.getTime() + this.fb.retryAfterMs));
-    await this.store.write(state);
+    await this.markRefused(to, refusal, state, now);
     return false;
   }
 
-  /** The text the journal carries: a forecast of what the next iteration boundary will pick, never a decision. */
+  private async markRefused(refused: AgentChoice, refusal: string, state: RotationState, now: Date): Promise<void> {
+    await this.emit({ type: "model_switch_failed", to: refused, error: refusal });
+    markLimited(state, refused, new Date(now.getTime() + this.fb.retryAfterMs));
+    await this.store.write(state);
+  }
+
   private yieldReason(wakeAt: string, state: RotationState, now: Date): string {
+    return `limited until ${wakeAt}; ${this.forecast(state, now)}`;
+  }
+
+  /** The text the journal carries: a forecast of what the next iteration boundary will pick, never a decision. */
+  private forecast(state: RotationState, now: Date): string {
     const next = pickInChain(this.fb, this.current, state.limited, now);
-    if (next.kind === "wait") {
-      return `limited until ${wakeAt}; the next session waits for ${next.wakeAt} then runs on ${describeChoice(next.choice)}`;
-    }
-    const tail = next.kind === "choose" ? `; the next session runs on ${describeChoice(next.choice)}` : "";
-    return `limited until ${wakeAt}${tail}`;
+    if (next.kind === "wait") return `the next session waits for ${next.wakeAt} then runs on ${describeChoice(next.choice)}`;
+    return `the next session runs on ${describeChoice(next.kind === "choose" ? next.choice : this.current)}`;
   }
 }
 

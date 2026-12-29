@@ -161,6 +161,28 @@ describe("ChainSession.onLimit", () => {
   });
 });
 
+describe("ChainSession.onStartRefused", () => {
+  const REFUSAL = '--model "swe-2-high" is not a model the agent offers';
+
+  it("marks the refused element for retry_after, journals it and names what runs next", async () => {
+    const { session, store, events } = sessionOn(HIGH, chain(HIGH, SONNET));
+
+    const reason = await session.onStartRefused(REFUSAL, NOW);
+
+    assert.ok(reason?.startsWith(REFUSAL) && reason.includes("claude, model sonnet"));
+    assert.equal(markedUntil(store, HIGH), new Date(NOW.getTime() + 30 * MINUTE).toISOString());
+    assert.deepEqual(events, [{ type: "model_switch_failed", to: HIGH, error: REFUSAL }]);
+  });
+
+  it("answers null and marks nothing for a choice outside the chain", async () => {
+    const { session, store, events } = sessionOn(PRICED, chain(HIGH, SONNET));
+
+    assert.equal(await session.onStartRefused(REFUSAL, NOW), null);
+    assert.equal(store.writes, 0);
+    assert.deepEqual(events, []);
+  });
+});
+
 describe("ChainSession.probePreferred", () => {
   it("switches back to the preferred element once its mark expired", async () => {
     const store = new MemoryStore();

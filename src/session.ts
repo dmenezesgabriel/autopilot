@@ -223,8 +223,30 @@ async function driveSession(
   session: Session,
   row?: string,
 ): Promise<IterationOutcome> {
-  await startAgentSession(context, choice, session);
+  const refused = await startOrLeaveRefused(context, choice, session);
+  if (refused !== null) return refused;
   return runIteration(await iterationDepsOf(context, choice, session, row));
+}
+
+/**
+ * Starts the session, or gives the outcome that leaves a fallback element the agent no longer offers. Only
+ * the start is covered: a refusal later on means a model that could not be put back, which must halt.
+ */
+async function startOrLeaveRefused(
+  context: LoopContext,
+  choice: SessionChoice,
+  session: Session,
+): Promise<IterationOutcome | null> {
+  try {
+    await startAgentSession(context, choice, session);
+    return null;
+  } catch (error) {
+    if (!(error instanceof ModelSelectionError)) throw error;
+    const walk = chainSessionOf(context, choice, session.agent);
+    const reason = (await walk?.onStartRefused(error.message, new Date())) ?? null;
+    if (reason === null) throw error;
+    return { kind: "yielded", reason, viaChain: true };
+  }
 }
 
 /** Opens the ACP session on the chosen model and effort and journals what the agent settled on. */
