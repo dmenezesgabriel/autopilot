@@ -72,10 +72,10 @@ jobs:
   spec-framework:
     permissions:
       contents: read
-    uses: dmenezesgabriel/reusable-actions/.github/workflows/spec-framework.yml@e7848639730b48aae6d1cd2eb0b642aa8a2eee95 # v0.1.2
+    uses: dmenezesgabriel/reusable-actions/.github/workflows/spec-framework.yml@118ddf90db1f678a17760a272999e3d93cadea61 # v0.3.0
 
   conventional-commits:
     if: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: read
-    uses: dmenezesgabriel/reusable-actions/.github/workflows/conventional-commits.yml@e7848639730b48aae6d1cd2eb0b642aa8a2eee95 # v0.1.2
+    uses: dmenezesgabriel/reusable-actions/.github/workflows/conventional-commits.yml@118ddf90db1f678a17760a272999e3d93cadea61 # v0.3.0

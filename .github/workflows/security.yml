@@ -19,6 +19,6 @@ jobs:
   security:
     permissions:
       contents: read
-    uses: dmenezesgabriel/reusable-actions/.github/workflows/security-repo.yml@e7848639730b48aae6d1cd2eb0b642aa8a2eee95 # v0.1.2
+    uses: dmenezesgabriel/reusable-actions/.github/workflows/security-repo.yml@118ddf90db1f678a17760a272999e3d93cadea61 # v0.3.0
     with:
       osv_lockfiles: "package-lock.json"
